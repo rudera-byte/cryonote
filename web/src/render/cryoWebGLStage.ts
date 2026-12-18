@@ -153,6 +153,7 @@ export class CryoWebGLStage {
   private radialProfile: Float32Array = new Float32Array(72);
   private dualVoice = false;
   private laserAngle = -1;
+  private scanPoint: { x: number; y: number } | null = null;
   private hudDirty = true;
 
   constructor(glCanvas: HTMLCanvasElement, hudCanvas: HTMLCanvasElement) {
@@ -223,6 +224,12 @@ export class CryoWebGLStage {
   public setLaserAngle(rad: number) {
     this.laserAngle = rad;
     this.drawGL(); // 60 FPS GPU-only uniform update, zero HUD redraw!
+  }
+
+  public setOpticalScanPoint(pt: { x: number; y: number } | null) {
+    this.scanPoint = pt;
+    this.hudDirty = true;
+    this.drawHUD();
   }
 
   private uploadTexture(snap: CrystalGridSnapshot) {
@@ -335,6 +342,21 @@ export class CryoWebGLStage {
       ctx.stroke();
       ctx.fillStyle = isB ? '#f5b971' : '#9beeff';
       ctx.fillText(syl.label, x1 + 5, y1 + 3);
+    }
+
+    if (this.scanPoint) {
+      const span = maxR * 2.15;
+      const sx = cx + (this.scanPoint.x - 0.5) * span;
+      const sy = cy + (this.scanPoint.y - 0.5) * span;
+      ctx.strokeStyle = 'rgba(245, 185, 113, 0.92)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 8, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#f5b971';
+      ctx.beginPath();
+      ctx.arc(sx, sy, 3, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
 

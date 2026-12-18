@@ -22,8 +22,9 @@ export interface VoiceProfile {
   durationSec: number;
   frames: VoiceFrame[];
   syllables: SyllableMarker[];
-  audioUrlA?: string;
-  audioUrlB?: string;
+  audioPath?: string;
+  pcm?: Float32Array;
+  sampleRate?: number;
 }
 
 export interface SimParams {

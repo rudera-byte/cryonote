@@ -1,6 +1,7 @@
 import './styles.css';
-import { combineDualVoice, extractFramesFromBuffer, getBuiltinPresets } from './audio/analyzer';
-import { checkHealth, fetchCrystal, fetchGallery, pollSkyMatch, shareCrystal, startSkyMatch } from './api/awsClient';
+import { combineDualVoice, extractFramesFromBuffer, getBuiltinPresets, hydratePresetAudio } from './audio/analyzer';
+import { decodeOpticalIcePNG, encodeCrystalToOpticalPNG, type DecodedIceRecord } from './audio/opticalIceRecord';
+import { checkHealth, fetchCrystal, fetchGallery, fetchOpticalPNG, pollSkyMatch, shareCrystal, startSkyMatch } from './api/awsClient';
 import { exportLaserSVG, exportWatertightSTL } from './export/ornamentExport';
 import { CryoStageRenderer } from './render/cryoStage';
 import { CryoWebGLStage } from './render/cryoWebGLStage';
@@ -11,7 +12,7 @@ const presets = getBuiltinPresets();
 let activeProfile: VoiceProfile = presets[0];
 let activeTab: 'capture' | 'physics' | 'aws' | 'export' = 'capture';
 let dualVoiceMode = false;
-let voiceAData: { frames: VoiceProfile['frames']; syllables: VoiceProfile['syllables']; durationSec: number; url?: string } | null = null;
+let voiceAData: { frames: VoiceProfile['frames']; syllables: VoiceProfile['syllables']; durationSec: number; pcm: Float32Array; sampleRate: number } | null = null;
 let isRecording = false;
 let recTarget: 'A' | 'B' = 'A';
 let mediaRecorder: MediaRecorder | null = null;
@@ -31,18 +32,17 @@ const simParams: SimParams = {
 };
 
 let latestSnapshot: CrystalGridSnapshot | null = null;
+let cachedOpticalRecord: { hash: string; pngBlob: Blob; icePixelCount: number; encodedSamples: number; durationSec: number; capacitySec: number } | null = null;
+let loadedOpticalRecord: (DecodedIceRecord & { imageUrl: string; filename: string }) | null = null;
 let skyResult: SkyMatchResult | null = null;
 let skyBusy = false;
 let shareUrl: string | null = null;
 let galleryItems: GalleryItem[] = [];
-let chimeEnabled = true;
 
-// Audio & Polar Laser playback state
-let activeAudio: HTMLAudioElement | null = null;
+// Real Optical Ice Record WebAudio playback state (no fake sine oscillators)
+let playCtx: AudioContext | null = null;
+let playSource: AudioBufferSourceNode | null = null;
 let laserRaf = 0;
-let chimeCtx: AudioContext | null = null;
-let chimeOsc: OscillatorNode | null = null;
-let chimeGain: GainNode | null = null;
 
 const app = document.getElementById('app')!;
 app.innerHTML = `
@@ -51,7 +51,7 @@ app.innerHTML = `
       <div class="brand">
         <div class="brand-mark"></div>
         <span>CRYONOTE</span>
-        <span class="brand-sub">OPTICAL CRYOMICROSCOPY · GRAVNER–GRIFFEATH (2008)</span>
+        <span class="brand-sub">OPTICAL ICE RECORD · GRAVNER–GRIFFEATH (2008)</span>
       </div>
       <div class="header-badges">
         <span class="pill" id="backend-pill"><span class="dot"></span><span id="backend-label">Checking AWS...</span></span>
@@ -59,18 +59,19 @@ app.innerHTML = `
       </div>
     </header>
 
-    <main class="stage-pane">
+    <main class="stage-pane" id="stage-dropzone">
       <div class="stage-canvas-wrap">
         <canvas id="cryo-canvas"></canvas>
         <canvas id="cryo-hud-canvas"></canvas>
         <canvas id="cryo-3d-canvas" hidden></canvas>
+        <img id="optical-png-preview" hidden alt="Loaded Optical Ice Record" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;"/>
         <div class="stage-overlay-top">
           <div class="reticle-readout" id="stage-readout">
             SPECIMEN: <strong id="specimen-title">${activeProfile.title}</strong><br/>
             CLASS: <strong id="specimen-class">Nucleating…</strong> · DUAL: <span class="amber" id="specimen-dual">OFF</span>
           </div>
           <div class="reticle-readout" id="laser-readout">
-            POLAR LASER: <strong id="laser-state">STANDBY</strong>
+            OPTICAL SCANNER: <strong id="laser-state">STANDBY</strong>
           </div>
         </div>
       </div>
@@ -84,8 +85,8 @@ app.innerHTML = `
           <div class="telemetry-item"><span>Step</span><strong id="tel-step">0 / ${simParams.steps}</strong></div>
         </div>
         <div class="laser-controls">
-          <button class="btn" id="btn-view-mode" title="Toggle 2D Cryomicrograph / 3D Ornament Relief">2D / 3D Relief</button>
-          <button class="btn amber" id="btn-laser">▶ Polar Laser Sweep</button>
+          <button class="btn" id="btn-view-mode" title="Toggle 2D Cryomicrograph / 3D Ornament Orbit">2D / 3D Relief</button>
+          <button class="btn amber" id="btn-laser">▶ Play From Ice Pixels</button>
           <button class="btn primary" id="btn-regrow">↻ Regrow</button>
         </div>
       </div>
@@ -106,6 +107,8 @@ app.innerHTML = `
 const canvas = document.getElementById('cryo-canvas') as HTMLCanvasElement;
 const hudCanvas = document.getElementById('cryo-hud-canvas') as HTMLCanvasElement;
 const canvas3d = document.getElementById('cryo-3d-canvas') as HTMLCanvasElement;
+const pngPreview = document.getElementById('optical-png-preview') as HTMLImageElement;
+
 const glStage = new CryoWebGLStage(canvas, hudCanvas);
 const useGLStage = glStage.isSupported();
 const fallbackRenderer = useGLStage ? null : new CryoStageRenderer(canvas);
@@ -132,6 +135,9 @@ worker.onmessage = (ev: MessageEvent<{ type: string } & CrystalGridSnapshot>) =>
     viewer3d.setSnapshot(ev.data, activeProfile.dualVoice);
   }
   updateTelemetry(ev.data);
+  if (ev.data.metrics.done && activeTab === 'export') {
+    ensureOpticalRecord().then(() => renderRail());
+  }
 };
 
 function updateTelemetry(snap: CrystalGridSnapshot) {
@@ -141,13 +147,41 @@ function updateTelemetry(snap: CrystalGridSnapshot) {
   (document.getElementById('tel-sym')!).textContent = m.symmetryScore.toFixed(3);
   (document.getElementById('tel-rad')!).textContent = `${Math.round(m.radiusRatio * 100)}%`;
   (document.getElementById('tel-step')!).textContent = `${m.step} / ${m.totalSteps}`;
-  (document.getElementById('specimen-title')!).textContent = activeProfile.title;
+  (document.getElementById('specimen-title')!).textContent = loadedOpticalRecord ? loadedOpticalRecord.filename : activeProfile.title;
   (document.getElementById('specimen-class')!).textContent = m.morphologyClass;
   (document.getElementById('specimen-dual')!).textContent = activeProfile.dualVoice ? 'ON (A+B)' : 'OFF';
   (document.getElementById('hash-pill')!).textContent = `HASH: ${m.crystalHash}`;
 }
 
+async function ensureOpticalRecord() {
+  if (!latestSnapshot || !latestSnapshot.metrics.done) return null;
+  if (cachedOpticalRecord && cachedOpticalRecord.hash === latestSnapshot.metrics.crystalHash) {
+    return cachedOpticalRecord;
+  }
+  if (!activeProfile.pcm && activeProfile.audioPath) {
+    await hydratePresetAudio(activeProfile);
+  }
+  if (!activeProfile.pcm) return null;
+  const res = await encodeCrystalToOpticalPNG(
+    latestSnapshot,
+    activeProfile.pcm,
+    activeProfile.sampleRate || 8000
+  );
+  cachedOpticalRecord = {
+    hash: latestSnapshot.metrics.crystalHash,
+    pngBlob: res.pngBlob,
+    icePixelCount: res.icePixelCount,
+    encodedSamples: res.encodedSamples,
+    durationSec: res.durationSec,
+    capacitySec: res.capacitySec,
+  };
+  return cachedOpticalRecord;
+}
+
 function runSimulation() {
+  loadedOpticalRecord = null;
+  pngPreview.hidden = true;
+  cachedOpticalRecord = null;
   skyResult = null;
   shareUrl = null;
   worker.postMessage({
@@ -160,64 +194,63 @@ function runSimulation() {
 }
 
 function stopLaser() {
-  if (activeAudio) {
-    activeAudio.pause();
-    activeAudio = null;
-  }
-  if (chimeGain && chimeCtx) {
+  if (playSource) {
     try {
-      chimeGain.gain.setTargetAtTime(0, chimeCtx.currentTime, 0.02);
-      chimeOsc?.stop(chimeCtx.currentTime + 0.05);
+      playSource.stop();
     } catch {
       // ignore
     }
-    chimeOsc = null;
-    chimeGain = null;
+    playSource = null;
   }
   if (laserRaf) {
     cancelAnimationFrame(laserRaf);
     laserRaf = 0;
   }
-  if (useGLStage) glStage.setLaserAngle(-1);
-  else fallbackRenderer?.setLaserAngle(-1);
+  if (useGLStage) {
+    glStage.setLaserAngle(-1);
+    glStage.setOpticalScanPoint(null);
+  } else {
+    fallbackRenderer?.setLaserAngle(-1);
+  }
   (document.getElementById('laser-state')!).textContent = 'STANDBY';
-  (document.getElementById('btn-laser')!).textContent = '▶ Polar Laser Sweep';
+  (document.getElementById('btn-laser')!).textContent = '▶ Play From Ice Pixels';
 }
 
-function startLaserSweep() {
+async function playFromIcePixels() {
   if (laserRaf) {
     stopLaser();
     return;
   }
-  if (is3DView) {
-    toggleViewMode();
-  }
-  const durMs = Math.max(2500, activeProfile.durationSec * 1000);
-  const start = performance.now();
-  (document.getElementById('laser-state')!).textContent = 'SCANNING 360°';
-  (document.getElementById('btn-laser')!).textContent = '■ Stop Sweep';
+  if (is3DView) toggleViewMode();
 
-  if (activeProfile.audioUrlA) {
-    activeAudio = new Audio(activeProfile.audioUrlA);
-    activeAudio.play().catch(() => {});
-  }
-
-  if (chimeEnabled) {
-    try {
-      chimeCtx = chimeCtx || new AudioContext();
-      if (chimeCtx.state === 'suspended') chimeCtx.resume().catch(() => {});
-      chimeOsc = chimeCtx.createOscillator();
-      chimeGain = chimeCtx.createGain();
-      chimeOsc.type = 'sine';
-      chimeOsc.frequency.value = 523.25;
-      chimeGain.gain.value = 0.03;
-      chimeOsc.connect(chimeGain);
-      chimeGain.connect(chimeCtx.destination);
-      chimeOsc.start();
-    } catch {
-      // ignore audio autoplay restrictions
+  let decoded: DecodedIceRecord;
+  if (loadedOpticalRecord) {
+    decoded = loadedOpticalRecord;
+  } else {
+    (document.getElementById('laser-state')!).textContent = 'ETCHING PNG…';
+    const rec = await ensureOpticalRecord();
+    if (!rec) {
+      alert('Wait for crystal growth to complete first.');
+      stopLaser();
+      return;
     }
+    // Honest round-trip: decode the audio straight back out of the PNG pixels!
+    decoded = await decodeOpticalIcePNG(rec.pngBlob);
   }
+
+  playCtx = playCtx || new AudioContext();
+  if (playCtx.state === 'suspended') await playCtx.resume();
+  const buf = playCtx.createBuffer(1, decoded.pcm.length, decoded.sampleRate);
+  buf.getChannelData(0).set(decoded.pcm);
+  playSource = playCtx.createBufferSource();
+  playSource.buffer = buf;
+  playSource.connect(playCtx.destination);
+  playSource.start();
+
+  const durMs = Math.max(1000, decoded.durationSec * 1000);
+  const start = performance.now();
+  (document.getElementById('laser-state')!).textContent = 'DECODING SPIRAL';
+  (document.getElementById('btn-laser')!).textContent = '■ Stop Playback';
 
   const tick = (now: number) => {
     const t = (now - start) / durMs;
@@ -226,19 +259,44 @@ function startLaserSweep() {
       return;
     }
     const ang = t * Math.PI * 2;
-    if (useGLStage) glStage.setLaserAngle(ang);
-    else fallbackRenderer?.setLaserAngle(ang);
-    if (chimeOsc && chimeGain && chimeCtx) {
-      const contour = useGLStage ? glStage.getContourAtAngle(ang) : (fallbackRenderer?.getContourAtAngle(ang) ?? 0);
-      chimeOsc.frequency.setTargetAtTime(440 + contour * 660, chimeCtx.currentTime, 0.02);
-      chimeGain.gain.setTargetAtTime(0.015 + contour * 0.045, chimeCtx.currentTime, 0.02);
+    if (useGLStage) {
+      glStage.setLaserAngle(ang);
+      if (decoded.spiralPoints.length) {
+        const pt = decoded.spiralPoints[Math.min(decoded.spiralPoints.length - 1, Math.floor(t * decoded.spiralPoints.length))];
+        glStage.setOpticalScanPoint(pt);
+      }
+    } else {
+      fallbackRenderer?.setLaserAngle(ang);
     }
     laserRaf = requestAnimationFrame(tick);
   };
   laserRaf = requestAnimationFrame(tick);
 }
 
+async function loadOpticalPNGFile(blob: Blob, filename: string) {
+  stopLaser();
+  try {
+    const decoded = await decodeOpticalIcePNG(blob);
+    loadedOpticalRecord = { ...decoded, filename };
+    pngPreview.src = decoded.imageUrl;
+    pngPreview.hidden = false;
+    (document.getElementById('specimen-title')!).textContent = filename;
+    (document.getElementById('specimen-class')!).textContent = `Optical PNG (${decoded.icePixelCount.toLocaleString()} px)`;
+    renderRail();
+    playFromIcePixels();
+  } catch (err) {
+    alert(err instanceof Error ? err.message : 'Invalid Optical Ice Record PNG');
+  }
+}
+
 async function loadCrystalById(id: string) {
+  stopLaser();
+  // Option 1 Proof: fetch crystal.png directly from S3 (zero audio files!)
+  const pngBlob = await fetchOpticalPNG(id);
+  if (pngBlob) {
+    await loadOpticalPNGFile(pngBlob, `${id}.png`);
+    return;
+  }
   const saved = await fetchCrystal(id);
   if (saved && Array.isArray(saved.voice_curve)) {
     const isDual = Boolean(saved.dual_voice);
@@ -257,7 +315,6 @@ async function loadCrystalById(id: string) {
       frames: saved.voice_curve as VoiceProfile['frames'],
       syllables: syl,
     };
-    stopLaser();
     runSimulation();
     renderRail();
   }
@@ -286,28 +343,32 @@ async function toggleRecord(target: 'A' | 'B') {
     mediaRecorder.onstop = async () => {
       stream.getTracks().forEach((t) => t.stop());
       const blob = new Blob(recChunks, { type: 'audio/webm' });
-      const url = URL.createObjectURL(blob);
       const ctx = new AudioContext();
       const buf = await ctx.decodeAudioData(await blob.arrayBuffer());
       const { frames, syllables } = extractFramesFromBuffer(buf);
+      const pcm = new Float32Array(buf.getChannelData(0));
+      const sr = buf.sampleRate;
+      await ctx.close();
+
       if (dualVoiceMode && recTarget === 'A') {
-        voiceAData = { frames, syllables, durationSec: buf.duration, url };
+        voiceAData = { frames, syllables, durationSec: buf.duration, pcm, sampleRate: sr };
         renderRail();
         return;
       }
       if (dualVoiceMode && recTarget === 'B' && voiceAData) {
-        activeProfile = combineDualVoice(voiceAData, { frames, syllables, durationSec: buf.duration, url });
+        activeProfile = combineDualVoice(voiceAData, { frames, syllables, durationSec: buf.duration, pcm, sampleRate: sr });
       } else {
         activeProfile = {
           id: `mic-${Date.now()}`,
-          title: 'Live Voice Crystal',
+          title: 'Recorded Voice Keepsake',
           subtitle: `${buf.duration.toFixed(1)}s captured greeting`,
           dualVoice: false,
           splitRatio: 1,
           durationSec: buf.duration,
           frames,
           syllables,
-          audioUrlA: url,
+          pcm,
+          sampleRate: sr,
         };
       }
       runSimulation();
@@ -320,25 +381,28 @@ async function toggleRecord(target: 'A' | 'B') {
       if (isRecording) mediaRecorder?.stop();
     }, 10000);
   } catch {
-    alert('Microphone access was denied or unavailable. Use a preset or upload an audio file.');
+    alert('Microphone access was denied or unavailable. Use a keepsake preset or upload an audio file.');
   }
 }
 
 async function handleAudioFile(file: File) {
   const ctx = new AudioContext();
   const buf = await ctx.decodeAudioData(await file.arrayBuffer());
-  const url = URL.createObjectURL(file);
   const { frames, syllables } = extractFramesFromBuffer(buf);
+  const pcm = new Float32Array(buf.getChannelData(0));
+  const sr = buf.sampleRate;
+  await ctx.close();
   activeProfile = {
     id: `file-${Date.now()}`,
     title: file.name.replace(/\.[^.]+$/, ''),
-    subtitle: `${buf.duration.toFixed(1)}s uploaded audio`,
+    subtitle: `${buf.duration.toFixed(1)}s uploaded voice`,
     dualVoice: false,
     splitRatio: 1,
     durationSec: buf.duration,
     frames,
     syllables,
-    audioUrlA: url,
+    pcm,
+    sampleRate: sr,
   };
   runSimulation();
   renderRail();
@@ -384,6 +448,15 @@ function downloadBlob(data: BlobPart, mime: string, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
+async function blobToBase64(blob: Blob): Promise<string> {
+  const buf = new Uint8Array(await blob.arrayBuffer());
+  let bin = '';
+  for (let i = 0; i < buf.length; i += 8192) {
+    bin += String.fromCharCode(...buf.subarray(i, i + 8192));
+  }
+  return btoa(bin);
+}
+
 function renderRail() {
   const body = document.getElementById('rail-body')!;
   if (activeTab === 'capture') {
@@ -396,13 +469,13 @@ function renderRail() {
 
     body.innerHTML = `
       <div>
-        <div class="section-label">1-Click Festive Voice Specimens</div>
+        <div class="section-label">Warm Voice Keepsakes (Real Speech)</div>
         <div class="preset-list">
           ${presets
             .map(
               (p) => `
-            <button class="preset-btn ${activeProfile.id === p.id ? 'selected' : ''}" data-preset="${p.id}">
-              <div class="preset-title"><span>${p.title}</span><span>${p.dualVoice ? 'DUAL' : 'SOLO'}</span></div>
+            <button class="preset-btn ${activeProfile.id === p.id && !loadedOpticalRecord ? 'selected' : ''}" data-preset="${p.id}">
+              <div class="preset-title"><span>${p.title}</span><span>${p.dualVoice ? 'DUAL' : 'VOICE'}</span></div>
               <div class="preset-sub">${p.subtitle}</div>
             </button>`
             )
@@ -411,7 +484,7 @@ function renderRail() {
       </div>
 
       <div class="card">
-        <div class="section-label">Microphone & Dual-Voice Interference</div>
+        <div class="section-label">Record Loved One's Voice / Dual-Voice</div>
         <label class="mono-note" style="display:flex;align-items:center;gap:8px;cursor:pointer;">
           <input type="checkbox" id="chk-dual" ${dualVoiceMode ? 'checked' : ''}/>
           Dual-Voice Mode (Voice A inner core + Voice B outer halo)
@@ -432,20 +505,29 @@ function renderRail() {
             <input type="file" id="inp-audio" accept="audio/*" hidden/>
           </label>
         </div>
-        ${voiceAData && dualVoiceMode ? `<div class="mono-note">Voice A captured (${voiceAData.durationSec.toFixed(1)}s). Now record Voice B.</div>` : ''}
       </div>
 
       <div class="card">
-        <div class="section-label" style="display:flex;justify-content:space-between;align-items:center;">
-          <span>Acoustic Trajectory (48 Frames)</span>
-          <label style="cursor:pointer;color:var(--text-secondary);">
-            <input type="checkbox" id="chk-chime" ${chimeEnabled ? 'checked' : ''}/> Crystal Chime
+        <div class="section-label">Decode Optical Ice Record (.PNG) Offline</div>
+        <div class="mono-note">
+          Drop any <strong>cryonote-*.png</strong> onto the snowflake stage—or load it here—to play the etched voice straight out of the ice pixels with zero internet.
+        </div>
+        <div class="btn-row">
+          <label class="btn amber" style="cursor:pointer;">
+            Load Optical Ice .PNG
+            <input type="file" id="inp-png" accept="image/png" hidden/>
           </label>
         </div>
+        ${
+          loadedOpticalRecord
+            ? `<div class="mono-note" style="color:var(--ok-green);">Decoded ${loadedOpticalRecord.durationSec.toFixed(1)}s @ ${loadedOpticalRecord.sampleRate} Hz from ${loadedOpticalRecord.icePixelCount.toLocaleString()} ice pixels.</div>`
+            : ''
+        }
+      </div>
+
+      <div class="card">
+        <div class="section-label">Acoustic Trajectory (48 Frames)</div>
         <div class="envelope-bars">${barsHtml}</div>
-        <div class="mono-note">
-          Energy → supersaturation (ρ); sharpness → attachment (β); breath noise → symmetry breaking (σ).
-        </div>
       </div>
 
       ${
@@ -470,11 +552,12 @@ function renderRail() {
     `;
 
     body.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((btn) => {
-      btn.onclick = () => {
+      btn.onclick = async () => {
         const found = presets.find((p) => p.id === btn.dataset.preset);
         if (found) {
           activeProfile = found;
           stopLaser();
+          await hydratePresetAudio(activeProfile).catch(() => {});
           runSimulation();
           renderRail();
         }
@@ -490,14 +573,15 @@ function renderRail() {
       voiceAData = null;
       renderRail();
     };
-    (document.getElementById('chk-chime') as HTMLInputElement).onchange = (e) => {
-      chimeEnabled = (e.target as HTMLInputElement).checked;
-    };
     document.getElementById('btn-rec-a')!.onclick = () => toggleRecord('A');
     document.getElementById('btn-rec-b')?.addEventListener('click', () => toggleRecord('B'));
     (document.getElementById('inp-audio') as HTMLInputElement).onchange = (e) => {
       const f = (e.target as HTMLInputElement).files?.[0];
       if (f) handleAudioFile(f);
+    };
+    (document.getElementById('inp-png') as HTMLInputElement).onchange = (e) => {
+      const f = (e.target as HTMLInputElement).files?.[0];
+      if (f) loadOpticalPNGFile(f, f.name);
     };
   } else if (activeTab === 'physics') {
     const sliders: Array<{ key: keyof SimParams; label: string; min: number; max: number; step: number }> = [
@@ -609,22 +693,30 @@ function renderRail() {
     `;
     document.getElementById('btn-sky-match')!.onclick = () => triggerSkyMatch();
   } else if (activeTab === 'export') {
+    const recInfo = cachedOpticalRecord
+      ? `${cachedOpticalRecord.encodedSamples.toLocaleString()} samples etched into ${cachedOpticalRecord.icePixelCount.toLocaleString()} ice pixels · 8 kHz μ-law (${cachedOpticalRecord.durationSec.toFixed(1)}s / ${cachedOpticalRecord.capacitySec.toFixed(1)}s max).`
+      : 'Computing 1024×1024 Optical Ice Record…';
     body.innerHTML = `
       <div class="card">
-        <div class="section-label">Physical Ornament Export (2.5D Dilation Clamp)</div>
-        <div class="mono-note">
-          Applies a 2-cell morphological dilation clamp so thin dendritic necks survive 3D printing and laser cutting, plus a top hanging eyelet. Use <strong>2D / 3D Relief</strong> below the stage to preview extrusion.
-        </div>
+        <div class="section-label">Optical Ice Record (.PNG) — Playable Keepsake</div>
+        <div class="mono-note">${recInfo}</div>
+        <div class="mono-note" style="color:var(--amber-gold);">Lossless PNG only — do not recompress as JPEG.</div>
         <div class="btn-row">
-          <button class="btn primary" id="btn-stl" ${!latestSnapshot ? 'disabled' : ''}>⬇ Download Watertight .STL</button>
-          <button class="btn" id="btn-svg" ${!latestSnapshot ? 'disabled' : ''}>⬇ Download Laser .SVG</button>
+          <button class="btn primary" id="btn-png" ${!latestSnapshot ? 'disabled' : ''}>⬇ Download Optical Ice Record (.PNG)</button>
         </div>
       </div>
       <div class="card">
-        <div class="section-label">Permanent DynamoDB + S3 Share Link</div>
-        <div class="mono-note">Saves crystal seed, dual-voice split, syllable markers, and SVG ornament to DynamoDB + S3.</div>
+        <div class="section-label">3D Print & Laser-Cut Ornaments</div>
         <div class="btn-row">
-          <button class="btn amber" id="btn-share" ${!latestSnapshot ? 'disabled' : ''}>↗ Publish Share Link</button>
+          <button class="btn" id="btn-stl" ${!latestSnapshot ? 'disabled' : ''}>⬇ Watertight .STL</button>
+          <button class="btn" id="btn-svg" ${!latestSnapshot ? 'disabled' : ''}>⬇ Laser .SVG</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="section-label">Share Optical Ice Record via S3</div>
+        <div class="mono-note">Uploads <strong>crystal.png</strong> to S3 (zero audio files stored). Anyone opening the link decodes the voice straight from the PNG pixels.</div>
+        <div class="btn-row">
+          <button class="btn amber" id="btn-share" ${!latestSnapshot ? 'disabled' : ''}>↗ Publish crystal.png Link</button>
         </div>
         ${
           shareUrl
@@ -636,6 +728,11 @@ function renderRail() {
         }
       </div>
     `;
+    document.getElementById('btn-png')!.onclick = async () => {
+      const rec = await ensureOpticalRecord();
+      if (!rec) return;
+      downloadBlob(rec.pngBlob, 'image/png', `cryonote-record-${rec.hash}.png`);
+    };
     document.getElementById('btn-stl')!.onclick = () => {
       if (!latestSnapshot) return;
       const stl = exportWatertightSTL(latestSnapshot, 2);
@@ -649,7 +746,9 @@ function renderRail() {
     document.getElementById('btn-share')!.onclick = async () => {
       if (!latestSnapshot) return;
       try {
+        const rec = await ensureOpticalRecord();
         const svg = exportLaserSVG(latestSnapshot, 2);
+        const png_b64 = rec ? await blobToBase64(rec.pngBlob) : undefined;
         const res = await shareCrystal({
           title: activeProfile.title,
           crystal_hash: latestSnapshot.metrics.crystalHash,
@@ -663,6 +762,7 @@ function renderRail() {
           params: simParams,
           voice_curve: activeProfile.frames,
           svg_text: svg,
+          png_b64,
         });
         shareUrl = `${window.location.origin}/#crystal=${res.crystal_id}`;
         refreshGallery();
@@ -688,6 +788,7 @@ document.querySelectorAll<HTMLButtonElement>('.rail-tab').forEach((tab) => {
   tab.onclick = () => {
     activeTab = tab.dataset.tab as typeof activeTab;
     document.querySelectorAll('.rail-tab').forEach((t) => t.classList.toggle('active', t === tab));
+    if (activeTab === 'export') ensureOpticalRecord().then(() => renderRail());
     renderRail();
   };
 });
@@ -698,6 +799,7 @@ function toggleViewMode() {
     stopLaser();
     canvas.hidden = true;
     hudCanvas.hidden = true;
+    pngPreview.hidden = true;
     canvas3d.hidden = false;
     viewer3d.resize();
     if (latestSnapshot) viewer3d.setSnapshot(latestSnapshot, activeProfile.dualVoice);
@@ -708,6 +810,7 @@ function toggleViewMode() {
     viewer3d.setActive(false);
     canvas3d.hidden = true;
     canvas.hidden = false;
+    if (loadedOpticalRecord) pngPreview.hidden = false;
     if (useGLStage) {
       hudCanvas.hidden = false;
       glStage.resize();
@@ -719,16 +822,29 @@ function toggleViewMode() {
   }
 }
 
+// Offline Drag-and-Drop Optical Ice Record PNG support on the stage
+const dropzone = document.getElementById('stage-dropzone')!;
+dropzone.addEventListener('dragover', (e) => {
+  e.preventDefault();
+});
+dropzone.addEventListener('drop', (e) => {
+  e.preventDefault();
+  const file = e.dataTransfer?.files?.[0];
+  if (file && file.type === 'image/png') {
+    loadOpticalPNGFile(file, file.name);
+  }
+});
+
 document.getElementById('btn-view-mode')!.onclick = () => toggleViewMode();
 document.getElementById('btn-regrow')!.onclick = () => runSimulation();
-document.getElementById('btn-laser')!.onclick = () => startLaserSweep();
+document.getElementById('btn-laser')!.onclick = () => playFromIcePixels();
 
 window.addEventListener('keydown', (e) => {
   const tag = (e.target as HTMLElement | null)?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA') return;
   if (e.code === 'Space') {
     e.preventDefault();
-    startLaserSweep();
+    playFromIcePixels();
   } else if (e.key === 'r' || e.key === 'R') {
     runSimulation();
   } else if (e.key === '3') {
@@ -756,6 +872,8 @@ window.addEventListener('keydown', (e) => {
   if (hashMatch) {
     await loadCrystalById(hashMatch[1]);
   } else {
+    await hydratePresetAudio(activeProfile).catch(() => {});
     runSimulation();
+    renderRail();
   }
 })();

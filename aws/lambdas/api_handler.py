@@ -1,3 +1,4 @@
+import base64
 import json
 import mimetypes
 import os
@@ -83,12 +84,15 @@ def serve_static(rel_path: str):
         ctype = "text/css; charset=utf-8"
     elif safe_path.endswith(".html"):
         ctype = "text/html; charset=utf-8"
-    with open(safe_path, "r", encoding="utf-8") as f:
-        content = f.read()
-    headers = {"Content-Type": ctype or "text/plain; charset=utf-8"}
-    if "/assets/" in rel_path or rel_path.startswith("assets/"):
+    with open(safe_path, "rb") as f:
+        raw = f.read()
+    headers = {"Content-Type": ctype or "application/octet-stream"}
+    if "/assets/" in rel_path or rel_path.startswith("assets/") or "/voices/" in rel_path:
         headers["Cache-Control"] = "public, max-age=31536000, immutable"
-    return {"statusCode": 200, "headers": headers, "body": content}
+    is_bin = safe_path.endswith((".wav", ".png", ".jpg", ".ico"))
+    if is_bin:
+        return {"statusCode": 200, "headers": headers, "body": base64.b64encode(raw).decode("ascii"), "isBase64Encoded": True}
+    return {"statusCode": 200, "headers": headers, "body": raw.decode("utf-8")}
 
 
 def lambda_handler(event, context):
@@ -105,8 +109,22 @@ def lambda_handler(event, context):
     if method == "GET" and path in ("/", "/index.html"):
         return serve_static("index.html")
 
-    if method == "GET" and path.startswith("/assets/"):
+    if method == "GET" and (path.startswith("/assets/") or path.startswith("/voices/")):
         return serve_static(path)
+
+    if method == "GET" and path.startswith("/crystals/") and path.endswith("/crystal.png"):
+        key = path.lstrip("/")
+        try:
+            obj = s3.get_object(Bucket=BUCKET_NAME, Key=key)
+            raw = obj["Body"].read()
+            return {
+                "statusCode": 200,
+                "headers": {"Content-Type": "image/png", "Cache-Control": "public, max-age=86400"},
+                "body": base64.b64encode(raw).decode("ascii"),
+                "isBase64Encoded": True,
+            }
+        except Exception:
+            return resp(404, {"error": "PNG not found"})
 
     if method == "GET" and path.startswith("/crystals/") and path.endswith("/ornament.svg"):
         key = path.lstrip("/")
@@ -169,12 +187,20 @@ def lambda_handler(event, context):
         body = json.loads(event.get("body") or "{}")
         cid = f"cryo-{uuid.uuid4().hex[:10]}"
         svg_text = body.get("svg_text", "")
+        png_b64 = body.get("png_b64", "")
         if BUCKET_NAME and svg_text:
             s3.put_object(
                 Bucket=BUCKET_NAME,
                 Key=f"crystals/{cid}/ornament.svg",
                 Body=svg_text,
                 ContentType="image/svg+xml",
+            )
+        if BUCKET_NAME and png_b64:
+            s3.put_object(
+                Bucket=BUCKET_NAME,
+                Key=f"crystals/{cid}/crystal.png",
+                Body=base64.b64decode(png_b64),
+                ContentType="image/png",
             )
         item = {
             "crystal_id": cid,
@@ -189,10 +215,16 @@ def lambda_handler(event, context):
             "syllables": json.dumps(body.get("syllables", [])),
             "params": json.dumps(body.get("params", {})),
             "voice_curve": json.dumps(body.get("voice_curve", [])),
+            "has_optical_png": bool(png_b64),
             "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         }
         ddb.Table(TABLE_NAME).put_item(Item=item)
-        return resp(200, {"crystal_id": cid, "share_url": f"{base_url}/#crystal={cid}", "svg_url": f"{base_url}/crystals/{cid}/ornament.svg"})
+        return resp(200, {
+            "crystal_id": cid,
+            "share_url": f"{base_url}/#crystal={cid}",
+            "png_url": f"{base_url}/crystals/{cid}/crystal.png",
+            "svg_url": f"{base_url}/crystals/{cid}/ornament.svg",
+        })
 
     if method == "GET" and "/api/crystal/" in path:
         cid = path.rsplit("/", 1)[-1]

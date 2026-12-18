@@ -15,3 +15,4 @@ local: build-engine
 test: build-engine
 	python3 -m unittest discover -s tests -v
 	node --experimental-strip-types tests/test_export.mjs
+	node --experimental-strip-types tests/test_optical_record.mjs

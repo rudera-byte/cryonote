@@ -56,7 +56,8 @@ export async function shareCrystal(payload: {
   params: SimParams;
   voice_curve: VoiceFrame[];
   svg_text: string;
-}): Promise<{ crystal_id: string; share_url: string; svg_url?: string }> {
+  png_b64?: string;
+}): Promise<{ crystal_id: string; share_url: string; png_url?: string; svg_url?: string }> {
   const res = await fetch(`${API_BASE}/api/share`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -64,6 +65,16 @@ export async function shareCrystal(payload: {
   });
   if (!res.ok) throw new Error(`Share failed (${res.status})`);
   return await res.json();
+}
+
+export async function fetchOpticalPNG(id: string): Promise<Blob | null> {
+  try {
+    const res = await fetch(`${API_BASE}/crystals/${encodeURIComponent(id)}/crystal.png`);
+    if (!res.ok) return null;
+    return await res.blob();
+  } catch {
+    return null;
+  }
 }
 
 export async function fetchCrystal(id: string): Promise<Record<string, unknown> | null> {

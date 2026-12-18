@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Local development server mirroring CryoNote's AWS API Gateway + Step Functions Map + DynamoDB."""
 
+import base64
 import concurrent.futures
 import json
 import os
@@ -74,6 +75,18 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, {"ok": True})
 
     def do_GET(self):
+        if self.path.startswith("/crystals/") and self.path.endswith("/crystal.png"):
+            cid = self.path.split("/")[2]
+            png_bytes = CRYSTALS.get(cid, {}).get("_png_bytes")
+            if not png_bytes:
+                return self._send(404, {"error": "PNG not found"})
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Content-Length", str(len(png_bytes)))
+            self.end_headers()
+            self.wfile.write(png_bytes)
+            return
         if self.path == "/api/health":
             return self._send(200, {"ok": True, "mode": "local", "region": "local-cpp"})
         if self.path.startswith("/api/sky-match/"):
@@ -123,9 +136,17 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(202, {"execution_id": eid})
         if self.path == "/api/share":
             cid = f"cryo-{uuid.uuid4().hex[:8]}"
+            png_b64 = body.pop("png_b64", "")
+            if png_b64:
+                body["_png_bytes"] = base64.b64decode(png_b64)
+                body["has_optical_png"] = True
             body["crystal_id"] = cid
             CRYSTALS[cid] = body
-            return self._send(200, {"crystal_id": cid, "share_url": f"http://localhost:5173/#crystal={cid}"})
+            return self._send(200, {
+                "crystal_id": cid,
+                "share_url": f"http://localhost:5173/#crystal={cid}",
+                "png_url": f"http://localhost:8787/crystals/{cid}/crystal.png",
+            })
         self._send(404, {"error": "Not found"})
 
     def log_message(self, format, *args):
