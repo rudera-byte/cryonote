@@ -85,6 +85,7 @@ export interface SkyMatchResult {
   cloud_biography?: string;
   narrative_source?: 'bedrock' | 'deterministic_physics';
   bedrock_model?: string;
+  weather_source?: string;
   total_elapsed_ms?: number;
   error?: string;
 }

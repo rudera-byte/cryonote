@@ -2,6 +2,7 @@ import json
 import mimetypes
 import os
 import time
+import urllib.request
 import uuid
 import boto3
 
@@ -16,15 +17,46 @@ ddb = boto3.resource("dynamodb", region_name=REGION)
 s3 = boto3.client("s3", region_name=REGION)
 
 DECEMBER_SOUNDINGS = [
-    {"name": "Shimla Dendritic Cloud", "location": "Shimla", "temp_c": -15, "rho": 0.62, "beta": 1.28, "kappa": 0.028, "mu": 0.040, "sigma": 0.00003},
-    {"name": "Gulmarg Fernlike Storm", "location": "Gulmarg", "temp_c": -13, "rho": 0.59, "beta": 1.36, "kappa": 0.024, "mu": 0.045, "sigma": 0.00002},
-    {"name": "Sapporo Sector Plate", "location": "Sapporo", "temp_c": -5, "rho": 0.46, "beta": 1.65, "kappa": 0.015, "mu": 0.055, "sigma": 0.00001},
-    {"name": "Tromso Arctic Plate", "location": "Tromso", "temp_c": -8, "rho": 0.43, "beta": 2.05, "kappa": 0.008, "mu": 0.075, "sigma": 0.0},
-    {"name": "Leh High-Altitude Ice", "location": "Leh", "temp_c": -18, "rho": 0.50, "beta": 1.50, "kappa": 0.020, "mu": 0.050, "sigma": 0.00002},
-    {"name": "Spiti Sublimation Rim", "location": "Spiti", "temp_c": -16, "rho": 0.54, "beta": 1.44, "kappa": 0.022, "mu": 0.048, "sigma": 0.00003},
-    {"name": "Reykjavik Coastal Sleet", "location": "Reykjavik", "temp_c": -3, "rho": 0.48, "beta": 1.78, "kappa": 0.012, "mu": 0.065, "sigma": 0.00001},
-    {"name": "Banff Alpine Flurry", "location": "Banff", "temp_c": -11, "rho": 0.57, "beta": 1.39, "kappa": 0.025, "mu": 0.044, "sigma": 0.00002},
+    {"name": "Shimla Dendritic Cloud", "location": "Shimla", "lat": 31.10, "lon": 77.17, "temp_c": -15, "rho": 0.62, "beta": 1.28, "kappa": 0.028, "mu": 0.040, "sigma": 0.00003},
+    {"name": "Gulmarg Fernlike Storm", "location": "Gulmarg", "lat": 34.05, "lon": 74.38, "temp_c": -13, "rho": 0.59, "beta": 1.36, "kappa": 0.024, "mu": 0.045, "sigma": 0.00002},
+    {"name": "Sapporo Sector Plate", "location": "Sapporo", "lat": 43.06, "lon": 141.35, "temp_c": -5, "rho": 0.46, "beta": 1.65, "kappa": 0.015, "mu": 0.055, "sigma": 0.00001},
+    {"name": "Tromso Arctic Plate", "location": "Tromso", "lat": 69.65, "lon": 18.96, "temp_c": -8, "rho": 0.43, "beta": 2.05, "kappa": 0.008, "mu": 0.075, "sigma": 0.0},
+    {"name": "Leh High-Altitude Ice", "location": "Leh", "lat": 34.15, "lon": 77.58, "temp_c": -18, "rho": 0.50, "beta": 1.50, "kappa": 0.020, "mu": 0.050, "sigma": 0.00002},
+    {"name": "Spiti Sublimation Rim", "location": "Spiti", "lat": 32.25, "lon": 78.03, "temp_c": -16, "rho": 0.54, "beta": 1.44, "kappa": 0.022, "mu": 0.048, "sigma": 0.00003},
+    {"name": "Reykjavik Coastal Sleet", "location": "Reykjavik", "lat": 64.15, "lon": -21.94, "temp_c": -3, "rho": 0.48, "beta": 1.78, "kappa": 0.012, "mu": 0.065, "sigma": 0.00001},
+    {"name": "Banff Alpine Flurry", "location": "Banff", "lat": 51.18, "lon": -115.57, "temp_c": -11, "rho": 0.57, "beta": 1.39, "kappa": 0.025, "mu": 0.044, "sigma": 0.00002},
 ]
+
+_WEATHER_CACHE = {"ts": 0.0, "soundings": None, "source": "december-climatology"}
+
+
+def get_live_soundings():
+    now = time.time()
+    if _WEATHER_CACHE["soundings"] and (now - _WEATHER_CACHE["ts"]) < 900:
+        return _WEATHER_CACHE["soundings"], _WEATHER_CACHE["source"]
+    try:
+        lats = ",".join(str(s["lat"]) for s in DECEMBER_SOUNDINGS)
+        lons = ",".join(str(s["lon"]) for s in DECEMBER_SOUNDINGS)
+        url = f"https://api.open-meteo.com/v1/forecast?latitude={lats}&longitude={lons}&current=temperature_2m,relative_humidity_2m"
+        with urllib.request.urlopen(url, timeout=1.8) as r:
+            data = json.loads(r.read())
+        entries = data if isinstance(data, list) else [data]
+        updated = []
+        for base, wx in zip(DECEMBER_SOUNDINGS, entries):
+            cur = wx.get("current", {})
+            t_c = round(float(cur.get("temperature_2m", base["temp_c"])), 1)
+            rh = float(cur.get("relative_humidity_2m", 75.0))
+            rho_adj = max(0.38, min(0.68, base["rho"] + (rh - 75.0) * 0.0012))
+            item = dict(base)
+            item["temp_c"] = t_c
+            item["rho"] = round(rho_adj, 4)
+            updated.append(item)
+        if len(updated) == len(DECEMBER_SOUNDINGS):
+            _WEATHER_CACHE.update({"ts": now, "soundings": updated, "source": "open-meteo-live"})
+            return updated, "open-meteo-live"
+    except Exception:
+        pass
+    return DECEMBER_SOUNDINGS, "december-climatology"
 
 
 def resp(status: int, body: dict):
@@ -94,6 +126,7 @@ def lambda_handler(event, context):
     if method == "POST" and path.endswith("/api/sky-match"):
         body = json.loads(event.get("body") or "{}")
         exec_name = f"sky-{uuid.uuid4().hex[:12]}"
+        regimes, wx_source = get_live_soundings()
         sfn_input = {
             "title": body.get("title", "Voice Crystal"),
             "voice_curve": body.get("voice_curve", [])[:48],
@@ -101,14 +134,14 @@ def lambda_handler(event, context):
             "steps": 1400,
             "target_branching": float(body.get("params", {}).get("rho", 0.55)) * 120.0,
             "target_radius": 0.58,
-            "regimes": DECEMBER_SOUNDINGS,
+            "regimes": regimes,
         }
         out = sfn.start_execution(
             stateMachineArn=STATE_MACHINE_ARN,
             name=exec_name,
             input=json.dumps(sfn_input),
         )
-        return resp(202, {"execution_id": exec_name, "execution_arn": out["executionArn"]})
+        return resp(202, {"execution_id": exec_name, "execution_arn": out["executionArn"], "weather_source": wx_source})
 
     if method == "GET" and "/api/sky-match/" in path:
         exec_id = path.rsplit("/", 1)[-1]
@@ -124,6 +157,7 @@ def lambda_handler(event, context):
             out["execution_id"] = exec_id
             out["execution_arn"] = exec_arn
             out["state_machine_arn"] = STATE_MACHINE_ARN
+            out["weather_source"] = _WEATHER_CACHE.get("source", "december-climatology")
             out["status"] = "SUCCEEDED"
             out["total_elapsed_ms"] = round((stop_dt - start_dt) * 1000, 1)
             return resp(200, out)

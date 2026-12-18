@@ -122,10 +122,43 @@ body,
   min-height: 0;
 }
 
-#cryo-canvas {
+#cryo-canvas,
+#cryo-3d-canvas {
   width: 100%;
   height: 100%;
   display: block;
+}
+
+#cryo-canvas[hidden],
+#cryo-3d-canvas[hidden] {
+  display: none !important;
+}
+
+#cryo-3d-canvas {
+  position: absolute;
+  inset: 0;
+  cursor: grab;
+}
+
+#cryo-3d-canvas:active {
+  cursor: grabbing;
+}
+
+.aws-flow-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-secondary);
+  padding: 7px 9px;
+  background: var(--bg-panel);
+  border: 1px solid var(--hairline);
+}
+
+.aws-flow-node {
+  color: var(--ice-cyan);
 }
 
 .stage-overlay-top {

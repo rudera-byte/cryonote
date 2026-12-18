@@ -3,6 +3,7 @@ import { combineDualVoice, extractFramesFromBuffer, getBuiltinPresets } from './
 import { checkHealth, fetchCrystal, fetchGallery, pollSkyMatch, shareCrystal, startSkyMatch } from './api/awsClient';
 import { exportLaserSVG, exportWatertightSTL } from './export/ornamentExport';
 import { CryoStageRenderer } from './render/cryoStage';
+import { Ornament3DViewer } from './render/ornament3d';
 import type { CrystalGridSnapshot, GalleryItem, SimParams, SkyMatchResult, SyllableMarker, VoiceProfile } from './types';
 
 const presets = getBuiltinPresets();
@@ -60,6 +61,7 @@ app.innerHTML = `
     <main class="stage-pane">
       <div class="stage-canvas-wrap">
         <canvas id="cryo-canvas"></canvas>
+        <canvas id="cryo-3d-canvas" hidden></canvas>
         <div class="stage-overlay-top">
           <div class="reticle-readout" id="stage-readout">
             SPECIMEN: <strong id="specimen-title">${activeProfile.title}</strong><br/>
@@ -100,15 +102,24 @@ app.innerHTML = `
 `;
 
 const canvas = document.getElementById('cryo-canvas') as HTMLCanvasElement;
+const canvas3d = document.getElementById('cryo-3d-canvas') as HTMLCanvasElement;
 const renderer = new CryoStageRenderer(canvas);
-window.addEventListener('resize', () => renderer.resize());
+const viewer3d = new Ornament3DViewer(canvas3d);
+window.addEventListener('resize', () => {
+  renderer.resize();
+  viewer3d.resize();
+});
 renderer.resize();
+viewer3d.resize();
 
 const worker = new Worker(new URL('./physics/ggWorker.ts', import.meta.url), { type: 'module' });
 worker.onmessage = (ev: MessageEvent<{ type: string } & CrystalGridSnapshot>) => {
   if (ev.data.type !== 'frame') return;
   latestSnapshot = ev.data;
   renderer.setSnapshot(ev.data, activeProfile.syllables, activeProfile.dualVoice);
+  if (ev.data.metrics.done && viewer3d.isSupported()) {
+    viewer3d.setSnapshot(ev.data, activeProfile.dualVoice);
+  }
   updateTelemetry(ev.data);
 };
 
@@ -515,8 +526,14 @@ function renderRail() {
     body.innerHTML = `
       <div class="card">
         <div class="section-label">Inverse Sky Matching (AWS Step Functions Map)</div>
+        <div class="aws-flow-strip">
+          <span class="aws-flow-node">API Gateway</span> →
+          <span class="aws-flow-node">Step Functions (8×)</span> →
+          <span class="aws-flow-node">C++ Lambda</span> →
+          <span class="aws-flow-node">DynamoDB + S3 + Bedrock</span>
+        </div>
         <div class="mono-note">
-          Fans out 8 December atmospheric soundings across parallel C++ Lambda workers, scores morphology against your voice crystal, logs provenance to DynamoDB + S3, and authors a grounded Cloud Biography.
+          Fans out 8 winter atmospheric soundings (live Open-Meteo temperatures + December climatology) across parallel C++ Lambda workers, logs provenance to DynamoDB + S3, and authors a grounded Cloud Biography.
         </div>
         <div class="btn-row">
           <button class="btn primary" id="btn-sky-match" ${skyBusy ? 'disabled' : ''}>
@@ -567,6 +584,7 @@ function renderRail() {
                         SFN Exec: ${skyResult.execution_id}<br/>
                         DynamoDB ID: ${skyResult.crystal_id || '—'}<br/>
                         S3 Key: ${skyResult.s3_key || '—'}<br/>
+                        Weather: ${skyResult.weather_source || 'december-climatology'}<br/>
                         Worker Req: ${skyResult.candidates?.[0]?.aws_request_id?.slice(0, 18) || 'local'}…
                       </div>
                     </div>`
@@ -662,13 +680,42 @@ document.querySelectorAll<HTMLButtonElement>('.rail-tab').forEach((tab) => {
   };
 });
 
-document.getElementById('btn-view-mode')!.onclick = () => {
+function toggleViewMode() {
   const next = renderer.getViewMode() === '2d' ? '3d' : '2d';
   renderer.setViewMode(next);
-  document.getElementById('btn-view-mode')!.textContent = next === '3d' ? '3D Relief (Active)' : '2D / 3D Relief';
-};
+  if (next === '3d' && viewer3d.isSupported()) {
+    stopLaser();
+    canvas.hidden = true;
+    canvas3d.hidden = false;
+    viewer3d.resize();
+    if (latestSnapshot) viewer3d.setSnapshot(latestSnapshot, activeProfile.dualVoice);
+    viewer3d.setActive(true);
+    document.getElementById('btn-view-mode')!.textContent = '3D Orbit (Active)';
+  } else {
+    viewer3d.setActive(false);
+    canvas3d.hidden = true;
+    canvas.hidden = false;
+    renderer.resize();
+    document.getElementById('btn-view-mode')!.textContent = next === '3d' ? '3D Relief (Active)' : '2D / 3D Relief';
+  }
+}
+
+document.getElementById('btn-view-mode')!.onclick = () => toggleViewMode();
 document.getElementById('btn-regrow')!.onclick = () => runSimulation();
 document.getElementById('btn-laser')!.onclick = () => startLaserSweep();
+
+window.addEventListener('keydown', (e) => {
+  const tag = (e.target as HTMLElement | null)?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+  if (e.code === 'Space') {
+    e.preventDefault();
+    startLaserSweep();
+  } else if (e.key === 'r' || e.key === 'R') {
+    runSimulation();
+  } else if (e.key === '3') {
+    toggleViewMode();
+  }
+});
 
 // Boot sequence
 (async () => {
