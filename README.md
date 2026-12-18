@@ -11,9 +11,9 @@ Real snowflakes are physical tape recorders: as an ice crystal falls through a w
 
 1. **Voice-to-Physics Mapping:** Captures a ≤10s greeting (live microphone, audio upload, or 1-click festive presets) and extracts 48 acoustic frames (`energy`, `sharpness`, `warmth`, `pause`, `pitch_drop`, `hiss`) that modulate supersaturation ($\rho$), attachment ($\beta$), freezing ($\kappa$), melting ($\mu$), and symmetry-breaking noise ($\sigma$) as the crystal grows.
 2. **Dual-Voice Interference Crystals:** Two people in different cities record one phrase each—Voice A sculpts the cyan inner core and Voice B sculpts the amber outer halo.
-3. **Polar Laser Playback:** A rotating radial laser sweeps across the crystal while playing the matched audio track.
-4. **AWS Inverse Sky Matching:** Fans out 8 December atmospheric soundings (Shimla, Gulmarg, Sapporo, Tromsø, Leh, Spiti, Reykjavik, Banff) in parallel via **AWS Step Functions `Map` + C++ Lambda workers**, ranks morphology, logs provenance in **DynamoDB + S3**, and authors a grounded **Cloud Biography** via **Amazon Bedrock** (with deterministic physics fallback).
-5. **Physical Ornament Export:** Applies a 2D morphological dilation clamp (so thin dendritic necks survive 3D print beds) and exports watertight 2.5D binary **`.STL`** and laser-cut **`.SVG`** ornaments with a hanging eyelet.
+3. **Polar Laser & Crystal Chime Playback:** A rotating radial laser sweeps across the crystal's **Polar Energy Oscilloscope** ring while playing the matched audio track and real-time Web Audio crystal harmonics modulated by the frozen contour `r(θ)`.
+4. **2D / 3D Ornament Relief Preview & Export:** Toggle between the subpixel-accurate **2D Cryomicrograph** (with syllable callout ticks) and a tilted isometric **3D Ornament Relief** preview before exporting watertight 2.5D binary **`.STL`** (with 2-cell morphological dilation clamp + hanging eyelet) and laser-cut **`.SVG`**.
+5. **AWS Inverse Sky Matching & Live DynamoDB Archive:** Fans out 8 December atmospheric soundings in parallel via **AWS Step Functions `Map` + C++ Lambda workers**, displays full **AWS Execution Provenance** (Step Functions ARN, DynamoDB ID, S3 key, Lambda Request ID), and populates a **Live DynamoDB Crystal Archive** for 1-click reloading.
 
 ---
 

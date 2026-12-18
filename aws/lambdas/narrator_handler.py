@@ -103,6 +103,7 @@ def lambda_handler(event, context):
     return {
         "crystal_id": crystal_id,
         "crystal_hash": winner.get("crystal_hash", ""),
+        "s3_key": f"crystals/{crystal_id}/provenance.json",
         "matched_sounding": winner,
         "candidates": ranked,
         "cloud_biography": biography,

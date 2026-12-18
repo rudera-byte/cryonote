@@ -51,4 +51,5 @@ def lambda_handler(event, context):
         "phase_log": sim.get("phase_log", []),
         "score": score,
         "elapsed_ms": round((time.perf_counter() - t0) * 1000, 2),
+        "aws_request_id": getattr(context, "aws_request_id", "local"),
     }

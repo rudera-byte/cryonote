@@ -56,10 +56,96 @@ function createSyntheticSnapshot(N = 64) {
   };
 }
 
-function testExportWatertightSTL(snapshot) {
-  const stl = exportWatertightSTL(snapshot, 2);
-  assert.ok(stl instanceof Uint8Array, 'STL output must be a Uint8Array');
-  assert.ok(stl.byteLength >= 84, `STL byteLength (${stl.byteLength}) must be >= 84`);
+/**
+ * Build a synthetic 224x224 6-fold stellar dendrite CrystalGridSnapshot with
+ * primary arms, secondary side-branches, and ~4,500 frozen cells.
+ */
+function createDendriteSnapshot224() {
+  const N = 224;
+  const mask = new Uint8Array(N * N);
+  const heightfield = new Float32Array(N * N);
+  const origin = new Uint8Array(N * N);
+  const mid = N / 2;
+
+  const markDisk = (cr, cc, radius, origVal, hVal) => {
+    const rMin = Math.max(4, Math.floor(cr - radius));
+    const rMax = Math.min(N - 5, Math.ceil(cr + radius));
+    const cMin = Math.max(4, Math.floor(cc - radius));
+    const cMax = Math.min(N - 5, Math.ceil(cc + radius));
+    const r2 = radius * radius;
+    for (let r = rMin; r <= rMax; r++) {
+      for (let c = cMin; c <= cMax; c++) {
+        if ((r - cr) * (r - cr) + (c - cc) * (c - cc) <= r2) {
+          const idx = r * N + c;
+          mask[idx] = 1;
+          heightfield[idx] = Math.max(heightfield[idx], hVal);
+          if (origin[idx] === 0) origin[idx] = origVal;
+        }
+      }
+    }
+  };
+
+  // Hexagonal core
+  markDisk(mid, mid, 12, 1, 2.0);
+
+  const armLen = 96;
+  const branchOffsets = [26, 44, 62, 78];
+  for (let k = 0; k < 6; k++) {
+    const theta = (k * Math.PI) / 3;
+    const dr = Math.sin(theta);
+    const dc = Math.cos(theta);
+
+    // Primary arm
+    for (let s = 8; s <= armLen; s += 1) {
+      const taper = 2.4 - 0.9 * (s / armLen);
+      const h = Math.max(0.3, 1.9 - s * 0.015);
+      markDisk(mid + dr * s, mid + dc * s, taper, s < armLen * 0.5 ? 1 : 2, h);
+    }
+
+    // Secondary dendritic branches at +-60 deg
+    for (const s0 of branchOffsets) {
+      const br = mid + dr * s0;
+      const bc = mid + dc * s0;
+      const bLen = Math.max(10, (armLen - s0) * 0.48);
+      for (const sign of [-1, 1]) {
+        const bTheta = theta + (sign * Math.PI) / 3;
+        const bdr = Math.sin(bTheta);
+        const bdc = Math.cos(bTheta);
+        for (let t = 1; t <= bLen; t += 1) {
+          const h = Math.max(0.25, 1.4 - (s0 + t) * 0.01);
+          markDisk(br + bdr * t, bc + bdc * t, 1.35, 2, h);
+        }
+      }
+    }
+  }
+
+  let frozenCount = 0;
+  for (let i = 0; i < mask.length; i++) {
+    if (mask[i]) frozenCount++;
+  }
+
+  return {
+    gridSize: N,
+    mask,
+    heightfield,
+    origin,
+    metrics: {
+      frozenCount,
+      radiusRatio: armLen / (N / 2),
+      branchingIndex: 2.85,
+      symmetryScore: 0.98,
+      morphologyClass: 'Fernlike Stellar Dendrite',
+      step: 1600,
+      totalSteps: 1600,
+      done: true,
+      crystalHash: 'test224dendrite',
+    },
+  };
+}
+
+function assertValidWatertightSTL(stl, label) {
+  assert.ok(stl instanceof Uint8Array, `${label}: STL output must be a Uint8Array`);
+  assert.ok(stl.byteLength >= 84, `${label}: STL byteLength (${stl.byteLength}) must be >= 84`);
 
   const view = new DataView(stl.buffer, stl.byteOffset, stl.byteLength);
   const triCount = view.getUint32(80, true);
@@ -67,9 +153,9 @@ function testExportWatertightSTL(snapshot) {
   assert.equal(
     stl.byteLength,
     84 + 50 * triCount,
-    `Expected exact STL byte length ${84 + 50 * triCount}, got ${stl.byteLength}`,
+    `${label}: Expected exact STL byte length ${84 + 50 * triCount}, got ${stl.byteLength}`,
   );
-  assert.ok(triCount > 100, `Expected triCount > 100, got ${triCount}`);
+  assert.ok(triCount > 100, `${label}: Expected triCount > 100, got ${triCount}`);
 
   for (let i = 0; i < triCount; i++) {
     const off = 84 + i * 50;
@@ -79,25 +165,53 @@ function testExportWatertightSTL(snapshot) {
 
     assert.ok(
       Number.isFinite(nx) && Number.isFinite(ny) && Number.isFinite(nz),
-      `Triangle ${i} has non-finite normal (${nx}, ${ny}, ${nz})`,
+      `${label}: Triangle ${i} has non-finite normal (${nx}, ${ny}, ${nz})`,
     );
 
     const nLen = Math.hypot(nx, ny, nz);
     assert.ok(
       Math.abs(nLen - 1.0) < 1e-5,
-      `Triangle ${i} normal length is ${nLen}, expected ~1.0`,
+      `${label}: Triangle ${i} normal length is ${nLen}, expected ~1.0`,
     );
 
     for (let v = 0; v < 9; v++) {
       const coord = view.getFloat32(off + 12 + v * 4, true);
       assert.ok(
         Number.isFinite(coord),
-        `Triangle ${i} vertex coordinate #${v} is non-finite: ${coord}`,
+        `${label}: Triangle ${i} vertex coordinate #${v} is non-finite: ${coord}`,
       );
     }
   }
 
-  console.log(`PASS exportWatertightSTL: triCount=${triCount}, byteLength=${stl.byteLength}`);
+  return triCount;
+}
+
+function testExportWatertightSTL(snapshot) {
+  const stl = exportWatertightSTL(snapshot, 2);
+  const triCount = assertValidWatertightSTL(stl, '64x64');
+  console.log(`PASS exportWatertightSTL (64x64): triCount=${triCount}, byteLength=${stl.byteLength}`);
+}
+
+function testExportWatertightSTL224() {
+  const snap = createDendriteSnapshot224();
+  assert.ok(
+    snap.metrics.frozenCount >= 3500 && snap.metrics.frozenCount <= 6000,
+    `Expected ~4,500 frozen cells in 224x224 dendrite mask, got ${snap.metrics.frozenCount}`,
+  );
+
+  const t0 = performance.now();
+  const stl = exportWatertightSTL(snap, 2);
+  const elapsedMs = performance.now() - t0;
+
+  assert.ok(
+    elapsedMs < 500,
+    `Expected 224x224 exportWatertightSTL to finish in < 500ms, took ${elapsedMs.toFixed(2)}ms`,
+  );
+
+  const triCount = assertValidWatertightSTL(stl, '224x224');
+  console.log(
+    `PASS exportWatertightSTL (224x224): frozen=${snap.metrics.frozenCount}, triCount=${triCount}, byteLength=${stl.byteLength}, elapsedMs=${elapsedMs.toFixed(2)}`,
+  );
 }
 
 function testExportLaserSVG(snapshot) {
@@ -119,5 +233,6 @@ function testExportLaserSVG(snapshot) {
 
 const snapshot = createSyntheticSnapshot(64);
 testExportWatertightSTL(snapshot);
+testExportWatertightSTL224();
 testExportLaserSVG(snapshot);
 console.log('ALL EXPORT TESTS PASSED');

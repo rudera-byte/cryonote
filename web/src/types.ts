@@ -69,13 +69,17 @@ export interface SkyMatchCandidate {
   symmetry_score: number;
   score: number;
   elapsed_ms: number;
+  aws_request_id?: string;
 }
 
 export interface SkyMatchResult {
   execution_id: string;
+  execution_arn?: string;
+  state_machine_arn?: string;
   status: 'RUNNING' | 'SUCCEEDED' | 'FAILED';
   crystal_id?: string;
   crystal_hash?: string;
+  s3_key?: string;
   matched_sounding?: SkyMatchCandidate;
   candidates?: SkyMatchCandidate[];
   cloud_biography?: string;
@@ -83,4 +87,14 @@ export interface SkyMatchResult {
   bedrock_model?: string;
   total_elapsed_ms?: number;
   error?: string;
+}
+
+export interface GalleryItem {
+  crystal_id: string;
+  title: string;
+  crystal_hash: string;
+  morphology_class: string;
+  branching_index?: string;
+  created_at?: string;
+  dual_voice?: boolean;
 }

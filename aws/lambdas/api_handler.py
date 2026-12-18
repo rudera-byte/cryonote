@@ -122,6 +122,8 @@ def lambda_handler(event, context):
             start_dt = desc["startDate"].timestamp()
             stop_dt = desc["stopDate"].timestamp()
             out["execution_id"] = exec_id
+            out["execution_arn"] = exec_arn
+            out["state_machine_arn"] = STATE_MACHINE_ARN
             out["status"] = "SUCCEEDED"
             out["total_elapsed_ms"] = round((stop_dt - start_dt) * 1000, 1)
             return resp(200, out)
@@ -148,6 +150,9 @@ def lambda_handler(event, context):
             "branching_index": str(body.get("branching_index", "")),
             "radius_ratio": str(body.get("radius_ratio", "")),
             "symmetry_score": str(body.get("symmetry_score", "")),
+            "dual_voice": bool(body.get("dual_voice", False)),
+            "split_ratio": str(body.get("split_ratio", 1.0)),
+            "syllables": json.dumps(body.get("syllables", [])),
             "params": json.dumps(body.get("params", {})),
             "voice_curve": json.dumps(body.get("voice_curve", [])),
             "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -164,10 +169,25 @@ def lambda_handler(event, context):
             got["voice_curve"] = json.loads(got["voice_curve"])
         if isinstance(got.get("params"), str):
             got["params"] = json.loads(got["params"])
+        if isinstance(got.get("syllables"), str):
+            got["syllables"] = json.loads(got["syllables"])
         return resp(200, got)
 
     if method == "GET" and path.endswith("/api/gallery"):
-        items = ddb.Table(TABLE_NAME).scan(Limit=12).get("Items", [])
-        return resp(200, {"items": items})
+        items = ddb.Table(TABLE_NAME).scan(Limit=20).get("Items", [])
+        items.sort(key=lambda x: x.get("created_at", ""), reverse=True)
+        slim = [
+            {
+                "crystal_id": it.get("crystal_id", ""),
+                "title": it.get("title", "Crystal"),
+                "crystal_hash": it.get("crystal_hash", ""),
+                "morphology_class": it.get("morphology_class", ""),
+                "branching_index": it.get("branching_index", ""),
+                "created_at": it.get("created_at", ""),
+                "dual_voice": bool(it.get("dual_voice", False)),
+            }
+            for it in items[:12]
+        ]
+        return resp(200, {"items": slim})
 
     return resp(404, {"error": f"Unhandled route: {method} {path}"})

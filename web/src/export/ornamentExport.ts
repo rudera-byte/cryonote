@@ -23,7 +23,7 @@ export function dilateMask(mask: Uint8Array, N: number, radius = 2): Uint8Array 
 }
 
 /** Add a top hanging eyelet loop above the top-most crystal cell for ornament hanging. */
-function addEyelet(solid: Uint8Array, N: number): { solid: Uint8Array; minR: number; maxR: number; minC: number; maxC: number } {
+export function addEyelet(solid: Uint8Array, N: number): { solid: Uint8Array; minR: number; maxR: number; minC: number; maxC: number } {
   const out = new Uint8Array(solid);
   const midC = (N / 2) | 0;
   let topR = N - 1;
@@ -89,6 +89,26 @@ export function exportWatertightSTL(snap: CrystalGridSnapshot, wallClampRadius =
     tris.push(ax, ay, az, bx, by, bz, cx, cy, cz);
   };
 
+  // Merge horizontal runs on the flat z=0 bottom face to cut triangle count significantly
+  for (let r = minR; r <= maxR; r++) {
+    let c = minC;
+    while (c <= maxC) {
+      if (!solid[r * N + c]) {
+        c++;
+        continue;
+      }
+      const cStart = c;
+      while (c <= maxC && solid[r * N + c]) c++;
+      const cEnd = c - 1;
+      const bx0 = (cStart - midC) * scaleXY;
+      const bx1 = (cEnd + 1 - midC) * scaleXY;
+      const by0 = (midR - r) * scaleXY * 0.8660254;
+      const by1 = (midR - (r + 1)) * scaleXY * 0.8660254;
+      pushTri(bx0, by1, 0, bx1, by0, 0, bx1, by1, 0);
+      pushTri(bx0, by1, 0, bx0, by0, 0, bx1, by0, 0);
+    }
+  }
+
   for (let r = minR; r <= maxR; r++) {
     for (let c = minC; c <= maxC; c++) {
       const idx = r * N + c;
@@ -103,10 +123,6 @@ export function exportWatertightSTL(snap: CrystalGridSnapshot, wallClampRadius =
       // Top face (CCW looking from +Z)
       pushTri(x0, y1, zTop, x1, y1, zTop, x1, y0, zTop);
       pushTri(x0, y1, zTop, x1, y0, zTop, x0, y0, zTop);
-
-      // Bottom face (z = 0, normal -Z)
-      pushTri(x0, y1, 0, x1, y0, 0, x1, y1, 0);
-      pushTri(x0, y1, 0, x0, y0, 0, x1, y0, 0);
 
       // Perimeter / step walls against 4-neighbors
       const checkWall = (nr: number, nc: number, wx0: number, wy0: number, wx1: number, wy1: number) => {

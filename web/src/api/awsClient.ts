@@ -1,4 +1,4 @@
-import type { SimParams, SkyMatchResult, VoiceFrame } from '../types';
+import type { GalleryItem, SimParams, SkyMatchResult, SyllableMarker, VoiceFrame } from '../types';
 
 const API_BASE =
   (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '') ||
@@ -50,6 +50,9 @@ export async function shareCrystal(payload: {
   branching_index: number;
   radius_ratio: number;
   symmetry_score: number;
+  dual_voice: boolean;
+  split_ratio: number;
+  syllables: SyllableMarker[];
   params: SimParams;
   voice_curve: VoiceFrame[];
   svg_text: string;
@@ -70,5 +73,16 @@ export async function fetchCrystal(id: string): Promise<Record<string, unknown> 
     return await res.json();
   } catch {
     return null;
+  }
+}
+
+export async function fetchGallery(): Promise<GalleryItem[]> {
+  try {
+    const res = await fetch(`${API_BASE}/api/gallery`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data.items) ? data.items : [];
+  } catch {
+    return [];
   }
 }

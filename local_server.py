@@ -84,6 +84,9 @@ class Handler(BaseHTTPRequestHandler):
             cid = self.path.rsplit("/", 1)[-1]
             res = CRYSTALS.get(cid)
             return self._send(200 if res else 404, res or {"error": "Not found"})
+        if self.path == "/api/gallery":
+            items = list(CRYSTALS.values())[-12:][::-1]
+            return self._send(200, {"items": items})
         self._send(404, {"error": "Not found"})
 
     def do_POST(self):
@@ -105,9 +108,12 @@ class Handler(BaseHTTPRequestHandler):
             )
             EXECUTIONS[eid] = {
                 "execution_id": eid,
+                "execution_arn": f"local:sfn:CryoNoteSkyMatch:{eid}",
+                "state_machine_arn": "local:sfn:CryoNoteSkyMatch",
                 "status": "SUCCEEDED",
                 "crystal_id": f"cryo-{uuid.uuid4().hex[:8]}",
                 "crystal_hash": w["crystal_hash"],
+                "s3_key": f"crystals/local-{eid}/provenance.json",
                 "matched_sounding": w,
                 "candidates": ranked,
                 "cloud_biography": bio,

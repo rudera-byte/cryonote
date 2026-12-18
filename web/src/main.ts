@@ -1,9 +1,9 @@
 import './styles.css';
 import { combineDualVoice, extractFramesFromBuffer, getBuiltinPresets } from './audio/analyzer';
-import { checkHealth, fetchCrystal, pollSkyMatch, shareCrystal, startSkyMatch } from './api/awsClient';
+import { checkHealth, fetchCrystal, fetchGallery, pollSkyMatch, shareCrystal, startSkyMatch } from './api/awsClient';
 import { exportLaserSVG, exportWatertightSTL } from './export/ornamentExport';
 import { CryoStageRenderer } from './render/cryoStage';
-import type { CrystalGridSnapshot, SimParams, SkyMatchResult, VoiceProfile } from './types';
+import type { CrystalGridSnapshot, GalleryItem, SimParams, SkyMatchResult, SyllableMarker, VoiceProfile } from './types';
 
 const presets = getBuiltinPresets();
 let activeProfile: VoiceProfile = presets[0];
@@ -32,10 +32,15 @@ let latestSnapshot: CrystalGridSnapshot | null = null;
 let skyResult: SkyMatchResult | null = null;
 let skyBusy = false;
 let shareUrl: string | null = null;
+let galleryItems: GalleryItem[] = [];
+let chimeEnabled = true;
 
 // Audio & Polar Laser playback state
 let activeAudio: HTMLAudioElement | null = null;
 let laserRaf = 0;
+let chimeCtx: AudioContext | null = null;
+let chimeOsc: OscillatorNode | null = null;
+let chimeGain: GainNode | null = null;
 
 const app = document.getElementById('app')!;
 app.innerHTML = `
@@ -75,6 +80,7 @@ app.innerHTML = `
           <div class="telemetry-item"><span>Step</span><strong id="tel-step">0 / ${simParams.steps}</strong></div>
         </div>
         <div class="laser-controls">
+          <button class="btn" id="btn-view-mode" title="Toggle 2D Cryomicrograph / 3D Ornament Relief">2D / 3D Relief</button>
           <button class="btn amber" id="btn-laser">▶ Polar Laser Sweep</button>
           <button class="btn primary" id="btn-regrow">↻ Regrow</button>
         </div>
@@ -136,6 +142,16 @@ function stopLaser() {
     activeAudio.pause();
     activeAudio = null;
   }
+  if (chimeGain && chimeCtx) {
+    try {
+      chimeGain.gain.setTargetAtTime(0, chimeCtx.currentTime, 0.02);
+      chimeOsc?.stop(chimeCtx.currentTime + 0.05);
+    } catch {
+      // ignore
+    }
+    chimeOsc = null;
+    chimeGain = null;
+  }
   if (laserRaf) {
     cancelAnimationFrame(laserRaf);
     laserRaf = 0;
@@ -150,6 +166,10 @@ function startLaserSweep() {
     stopLaser();
     return;
   }
+  if (renderer.getViewMode() === '3d') {
+    renderer.setViewMode('2d');
+    (document.getElementById('btn-view-mode')!).textContent = '2D / 3D Relief';
+  }
   const durMs = Math.max(2500, activeProfile.durationSec * 1000);
   const start = performance.now();
   (document.getElementById('laser-state')!).textContent = 'SCANNING 360°';
@@ -160,16 +180,69 @@ function startLaserSweep() {
     activeAudio.play().catch(() => {});
   }
 
+  if (chimeEnabled) {
+    try {
+      chimeCtx = chimeCtx || new AudioContext();
+      if (chimeCtx.state === 'suspended') chimeCtx.resume().catch(() => {});
+      chimeOsc = chimeCtx.createOscillator();
+      chimeGain = chimeCtx.createGain();
+      chimeOsc.type = 'sine';
+      chimeOsc.frequency.value = 523.25;
+      chimeGain.gain.value = 0.03;
+      chimeOsc.connect(chimeGain);
+      chimeGain.connect(chimeCtx.destination);
+      chimeOsc.start();
+    } catch {
+      // ignore audio autoplay restrictions
+    }
+  }
+
   const tick = (now: number) => {
     const t = (now - start) / durMs;
     if (t >= 1) {
       stopLaser();
       return;
     }
-    renderer.setLaserAngle(t * Math.PI * 2);
+    const ang = t * Math.PI * 2;
+    renderer.setLaserAngle(ang);
+    if (chimeOsc && chimeGain && chimeCtx) {
+      const contour = renderer.getContourAtAngle(ang);
+      chimeOsc.frequency.setTargetAtTime(440 + contour * 660, chimeCtx.currentTime, 0.02);
+      chimeGain.gain.setTargetAtTime(0.015 + contour * 0.045, chimeCtx.currentTime, 0.02);
+    }
     laserRaf = requestAnimationFrame(tick);
   };
   laserRaf = requestAnimationFrame(tick);
+}
+
+async function loadCrystalById(id: string) {
+  const saved = await fetchCrystal(id);
+  if (saved && Array.isArray(saved.voice_curve)) {
+    const isDual = Boolean(saved.dual_voice);
+    const split = saved.split_ratio ? Number(saved.split_ratio) : 1;
+    const syl = Array.isArray(saved.syllables) ? (saved.syllables as SyllableMarker[]) : [];
+    if (saved.params && typeof saved.params === 'object') {
+      Object.assign(simParams, saved.params);
+    }
+    activeProfile = {
+      id: String(saved.crystal_id || id),
+      title: String(saved.title || 'Shared Crystal'),
+      subtitle: `Loaded from DynamoDB · ${saved.morphology_class || ''}`,
+      dualVoice: isDual,
+      splitRatio: split,
+      durationSec: 4.2,
+      frames: saved.voice_curve as VoiceProfile['frames'],
+      syllables: syl,
+    };
+    stopLaser();
+    runSimulation();
+    renderRail();
+  }
+}
+
+async function refreshGallery() {
+  galleryItems = await fetchGallery();
+  if (activeTab === 'capture') renderRail();
 }
 
 async function toggleRecord(target: 'A' | 'B') {
@@ -340,12 +413,37 @@ function renderRail() {
       </div>
 
       <div class="card">
-        <div class="section-label">Extracted Acoustic Trajectory (48 Frames)</div>
+        <div class="section-label" style="display:flex;justify-content:space-between;align-items:center;">
+          <span>Acoustic Trajectory (48 Frames)</span>
+          <label style="cursor:pointer;color:var(--text-secondary);">
+            <input type="checkbox" id="chk-chime" ${chimeEnabled ? 'checked' : ''}/> Crystal Chime
+          </label>
+        </div>
         <div class="envelope-bars">${barsHtml}</div>
         <div class="mono-note">
-          Peak energy drives supersaturation (ρ); consonant sharpness lowers attachment threshold (β); breath noise (σ) breaks exact D₆ symmetry.
+          Energy → supersaturation (ρ); sharpness → attachment (β); breath noise → symmetry breaking (σ).
         </div>
       </div>
+
+      ${
+        galleryItems.length
+          ? `<div class="card">
+              <div class="section-label">Live DynamoDB Crystal Archive (${galleryItems.length})</div>
+              <div class="preset-list">
+                ${galleryItems
+                  .slice(0, 5)
+                  .map(
+                    (g) => `
+                  <button class="preset-btn ${activeProfile.id === g.crystal_id ? 'selected' : ''}" data-gallery="${g.crystal_id}">
+                    <div class="preset-title"><span>${g.title}</span><span>${g.dual_voice ? 'DUAL' : g.crystal_id.slice(-4)}</span></div>
+                    <div class="preset-sub">${g.morphology_class} · ${g.crystal_hash}</div>
+                  </button>`
+                  )
+                  .join('')}
+              </div>
+            </div>`
+          : ''
+      }
     `;
 
     body.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((btn) => {
@@ -359,10 +457,18 @@ function renderRail() {
         }
       };
     });
+    body.querySelectorAll<HTMLButtonElement>('[data-gallery]').forEach((btn) => {
+      btn.onclick = () => {
+        if (btn.dataset.gallery) loadCrystalById(btn.dataset.gallery);
+      };
+    });
     (document.getElementById('chk-dual') as HTMLInputElement).onchange = (e) => {
       dualVoiceMode = (e.target as HTMLInputElement).checked;
       voiceAData = null;
       renderRail();
+    };
+    (document.getElementById('chk-chime') as HTMLInputElement).onchange = (e) => {
+      chimeEnabled = (e.target as HTMLInputElement).checked;
     };
     document.getElementById('btn-rec-a')!.onclick = () => toggleRecord('A');
     document.getElementById('btn-rec-b')?.addEventListener('click', () => toggleRecord('B'));
@@ -410,7 +516,7 @@ function renderRail() {
       <div class="card">
         <div class="section-label">Inverse Sky Matching (AWS Step Functions Map)</div>
         <div class="mono-note">
-          Fans out 8 December atmospheric soundings across parallel C++ Lambda workers, scores morphology against your voice crystal, logs provenance to DynamoDB, and authors a grounded Cloud Biography via Amazon Bedrock.
+          Fans out 8 December atmospheric soundings across parallel C++ Lambda workers, scores morphology against your voice crystal, logs provenance to DynamoDB + S3, and authors a grounded Cloud Biography.
         </div>
         <div class="btn-row">
           <button class="btn primary" id="btn-sky-match" ${skyBusy ? 'disabled' : ''}>
@@ -453,6 +559,19 @@ function renderRail() {
                     </table>`
                   : ''
               }
+              ${
+                skyResult.execution_arn
+                  ? `<div class="card" style="padding:8px;gap:4px;margin-top:4px;">
+                      <div class="section-label" style="margin-bottom:2px;">AWS Execution Provenance</div>
+                      <div class="mono-note" style="font-size:10px;word-break:break-all;">
+                        SFN Exec: ${skyResult.execution_id}<br/>
+                        DynamoDB ID: ${skyResult.crystal_id || '—'}<br/>
+                        S3 Key: ${skyResult.s3_key || '—'}<br/>
+                        Worker Req: ${skyResult.candidates?.[0]?.aws_request_id?.slice(0, 18) || 'local'}…
+                      </div>
+                    </div>`
+                  : ''
+              }
               ${skyResult.error ? `<div class="mono-note" style="color:#fca5a5;">${skyResult.error}</div>` : ''}
             </div>`
           : ''
@@ -464,7 +583,7 @@ function renderRail() {
       <div class="card">
         <div class="section-label">Physical Ornament Export (2.5D Dilation Clamp)</div>
         <div class="mono-note">
-          Applies a 2-cell morphological dilation clamp so thin dendritic necks survive 3D printing and laser cutting, plus a top hanging eyelet.
+          Applies a 2-cell morphological dilation clamp so thin dendritic necks survive 3D printing and laser cutting, plus a top hanging eyelet. Use <strong>2D / 3D Relief</strong> below the stage to preview extrusion.
         </div>
         <div class="btn-row">
           <button class="btn primary" id="btn-stl" ${!latestSnapshot ? 'disabled' : ''}>⬇ Download Watertight .STL</button>
@@ -472,8 +591,8 @@ function renderRail() {
         </div>
       </div>
       <div class="card">
-        <div class="section-label">Permanent S3 + CloudFront Share Link</div>
-        <div class="mono-note">Saves crystal seed, parameters, and SVG ornament to DynamoDB + S3.</div>
+        <div class="section-label">Permanent DynamoDB + S3 Share Link</div>
+        <div class="mono-note">Saves crystal seed, dual-voice split, syllable markers, and SVG ornament to DynamoDB + S3.</div>
         <div class="btn-row">
           <button class="btn amber" id="btn-share" ${!latestSnapshot ? 'disabled' : ''}>↗ Publish Share Link</button>
         </div>
@@ -508,11 +627,15 @@ function renderRail() {
           branching_index: latestSnapshot.metrics.branchingIndex,
           radius_ratio: latestSnapshot.metrics.radiusRatio,
           symmetry_score: latestSnapshot.metrics.symmetryScore,
+          dual_voice: activeProfile.dualVoice,
+          split_ratio: activeProfile.splitRatio,
+          syllables: activeProfile.syllables,
           params: simParams,
           voice_curve: activeProfile.frames,
           svg_text: svg,
         });
         shareUrl = `${window.location.origin}/#crystal=${res.crystal_id}`;
+        refreshGallery();
         renderRail();
       } catch (err) {
         alert(err instanceof Error ? err.message : 'Share failed');
@@ -520,10 +643,13 @@ function renderRail() {
     };
     document.getElementById('btn-copy-share')?.addEventListener('click', () => {
       if (!shareUrl) return;
-      navigator.clipboard.writeText(shareUrl).then(() => {
-        const b = document.getElementById('btn-copy-share');
-        if (b) b.textContent = 'Copied!';
-      }).catch(() => {});
+      navigator.clipboard
+        .writeText(shareUrl)
+        .then(() => {
+          const b = document.getElementById('btn-copy-share');
+          if (b) b.textContent = 'Copied!';
+        })
+        .catch(() => {});
     });
   }
 }
@@ -536,6 +662,11 @@ document.querySelectorAll<HTMLButtonElement>('.rail-tab').forEach((tab) => {
   };
 });
 
+document.getElementById('btn-view-mode')!.onclick = () => {
+  const next = renderer.getViewMode() === '2d' ? '3d' : '2d';
+  renderer.setViewMode(next);
+  document.getElementById('btn-view-mode')!.textContent = next === '3d' ? '3D Relief (Active)' : '2D / 3D Relief';
+};
 document.getElementById('btn-regrow')!.onclick = () => runSimulation();
 document.getElementById('btn-laser')!.onclick = () => startLaserSweep();
 
@@ -550,25 +681,15 @@ document.getElementById('btn-laser')!.onclick = () => startLaserSweep();
     label.textContent = h.mode === 'local' ? 'LOCAL SERVER (C++ ENGINE)' : `AWS ${h.region.toUpperCase()} LIVE`;
   } else {
     pill.classList.add('local');
-    label.textContent = 'BROWSER WASM/WORKER';
+    label.textContent = 'BROWSER WORKER';
   }
 
-  // Load shared crystal if #crystal=<id> present
+  refreshGallery();
+
   const hashMatch = window.location.hash.match(/crystal=([a-zA-Z0-9_-]+)/);
   if (hashMatch) {
-    const saved = await fetchCrystal(hashMatch[1]);
-    if (saved && Array.isArray(saved.voice_curve)) {
-      activeProfile = {
-        id: String(saved.crystal_id || hashMatch[1]),
-        title: String(saved.title || 'Shared Crystal'),
-        subtitle: `Loaded from DynamoDB · ${saved.morphology_class || ''}`,
-        dualVoice: false,
-        splitRatio: 1,
-        durationSec: 4.0,
-        frames: saved.voice_curve as VoiceProfile['frames'],
-        syllables: [],
-      };
-    }
+    await loadCrystalById(hashMatch[1]);
+  } else {
+    runSimulation();
   }
-  runSimulation();
 })();
