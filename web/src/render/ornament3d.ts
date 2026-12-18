@@ -163,6 +163,7 @@ export class Ornament3DViewer {
     const N = snap.gridSize;
     const dilated = dilateMask(snap.mask, N, 2);
     const { solid, minR, maxR, minC, maxC } = addEyelet(dilated, N);
+    const step = N > 140 ? 2 : 1; // 2x stride for locked 60 FPS 3D orbiting
     const span = Math.max(1, Math.max(maxR - minR, maxC - minC));
     const scale = 1.9 / span;
     const midR = (minR + maxR) * 0.5;
@@ -187,37 +188,37 @@ export class Ornament3DViewer {
     };
 
     // Bottom face (run-merged)
-    for (let r = minR; r <= maxR; r++) {
+    for (let r = minR; r <= maxR; r += step) {
       let c = minC;
       while (c <= maxC) {
-        if (!solid[r * N + c]) { c++; continue; }
+        if (!solid[r * N + c]) { c += step; continue; }
         const c0 = c;
-        while (c <= maxC && solid[r * N + c]) c++;
-        const c1 = c - 1;
+        while (c <= maxC && solid[r * N + c]) c += step;
+        const c1 = c - step;
         const x0 = (c0 - midC) * scale;
-        const x1 = (c1 + 1 - midC) * scale;
+        const x1 = (c1 + step - midC) * scale;
         const y0 = (midR - r) * scale * 0.8660254;
-        const y1 = (midR - (r + 1)) * scale * 0.8660254;
+        const y1 = (midR - (r + step)) * scale * 0.8660254;
         pushTri(x0, y1, 0, x1, y0, 0, x1, y1, 0, 0, 0, -1, 0.35, 0.65, 0.82);
         pushTri(x0, y1, 0, x0, y0, 0, x1, y0, 0, 0, 0, -1, 0.35, 0.65, 0.82);
       }
     }
 
-    for (let r = minR; r <= maxR; r++) {
-      for (let c = minC; c <= maxC; c++) {
+    for (let r = minR; r <= maxR; r += step) {
+      for (let c = minC; c <= maxC; c += step) {
         const idx = r * N + c;
         if (!solid[idx]) continue;
 
         const x0 = (c - midC) * scale;
-        const x1 = (c + 1 - midC) * scale;
+        const x1 = (c + step - midC) * scale;
         const y0 = (midR - r) * scale * 0.8660254;
-        const y1 = (midR - (r + 1)) * scale * 0.8660254;
+        const y1 = (midR - (r + step)) * scale * 0.8660254;
         const zTop = heightAt(idx);
         const isB = dualVoice && snap.origin[idx] === 2;
         const isCore = snap.mask[idx] === 1;
-        const cr = isB ? 0.96 : isCore ? 0.56 : 0.34;
-        const cg = isB ? 0.72 : isCore ? 0.92 : 0.68;
-        const cb = isB ? 0.42 : isCore ? 1.0 : 0.86;
+        const cr = isB ? 0.96 : isCore ? 0.78 : 0.48;
+        const cg = isB ? 0.76 : isCore ? 0.94 : 0.76;
+        const cb = isB ? 0.48 : isCore ? 1.0 : 0.92;
 
         pushTri(x0, y1, zTop, x1, y1, zTop, x1, y0, zTop, 0, 0, 1, cr, cg, cb);
         pushTri(x0, y1, zTop, x1, y0, zTop, x0, y0, zTop, 0, 0, 1, cr, cg, cb);
@@ -230,10 +231,10 @@ export class Ornament3DViewer {
             pushTri(wx0, wy0, zLow, wx1, wy1, zTop, wx0, wy0, zTop, nx, ny, 0, cr * 0.8, cg * 0.8, cb * 0.85);
           }
         };
-        wall(r - 1, c, x0, y0, x1, y0, 0, 1);
-        wall(r + 1, c, x1, y1, x0, y1, 0, -1);
-        wall(r, c - 1, x0, y1, x0, y0, -1, 0);
-        wall(r, c + 1, x1, y0, x1, y1, 1, 0);
+        wall(r - step, c, x0, y0, x1, y0, 0, 1);
+        wall(r + step, c, x1, y1, x0, y1, 0, -1);
+        wall(r, c - step, x0, y1, x0, y0, -1, 0);
+        wall(r, c + step, x1, y0, x1, y1, 1, 0);
       }
     }
 

@@ -123,13 +123,21 @@ body,
 }
 
 #cryo-canvas,
+#cryo-hud-canvas,
 #cryo-3d-canvas {
   width: 100%;
   height: 100%;
   display: block;
 }
 
+#cryo-hud-canvas {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
 #cryo-canvas[hidden],
+#cryo-hud-canvas[hidden],
 #cryo-3d-canvas[hidden] {
   display: none !important;
 }

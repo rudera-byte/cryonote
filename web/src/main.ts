@@ -3,6 +3,7 @@ import { combineDualVoice, extractFramesFromBuffer, getBuiltinPresets } from './
 import { checkHealth, fetchCrystal, fetchGallery, pollSkyMatch, shareCrystal, startSkyMatch } from './api/awsClient';
 import { exportLaserSVG, exportWatertightSTL } from './export/ornamentExport';
 import { CryoStageRenderer } from './render/cryoStage';
+import { CryoWebGLStage } from './render/cryoWebGLStage';
 import { Ornament3DViewer } from './render/ornament3d';
 import type { CrystalGridSnapshot, GalleryItem, SimParams, SkyMatchResult, SyllableMarker, VoiceProfile } from './types';
 
@@ -61,6 +62,7 @@ app.innerHTML = `
     <main class="stage-pane">
       <div class="stage-canvas-wrap">
         <canvas id="cryo-canvas"></canvas>
+        <canvas id="cryo-hud-canvas"></canvas>
         <canvas id="cryo-3d-canvas" hidden></canvas>
         <div class="stage-overlay-top">
           <div class="reticle-readout" id="stage-readout">
@@ -102,21 +104,30 @@ app.innerHTML = `
 `;
 
 const canvas = document.getElementById('cryo-canvas') as HTMLCanvasElement;
+const hudCanvas = document.getElementById('cryo-hud-canvas') as HTMLCanvasElement;
 const canvas3d = document.getElementById('cryo-3d-canvas') as HTMLCanvasElement;
-const renderer = new CryoStageRenderer(canvas);
+const glStage = new CryoWebGLStage(canvas, hudCanvas);
+const useGLStage = glStage.isSupported();
+const fallbackRenderer = useGLStage ? null : new CryoStageRenderer(canvas);
+if (!useGLStage) hudCanvas.hidden = true;
 const viewer3d = new Ornament3DViewer(canvas3d);
+let is3DView = false;
+
 window.addEventListener('resize', () => {
-  renderer.resize();
+  if (useGLStage) glStage.resize();
+  else fallbackRenderer?.resize();
   viewer3d.resize();
 });
-renderer.resize();
+if (useGLStage) glStage.resize();
+else fallbackRenderer?.resize();
 viewer3d.resize();
 
 const worker = new Worker(new URL('./physics/ggWorker.ts', import.meta.url), { type: 'module' });
 worker.onmessage = (ev: MessageEvent<{ type: string } & CrystalGridSnapshot>) => {
   if (ev.data.type !== 'frame') return;
   latestSnapshot = ev.data;
-  renderer.setSnapshot(ev.data, activeProfile.syllables, activeProfile.dualVoice);
+  if (useGLStage) glStage.setSnapshot(ev.data, activeProfile.syllables, activeProfile.dualVoice);
+  else fallbackRenderer?.setSnapshot(ev.data, activeProfile.syllables, activeProfile.dualVoice);
   if (ev.data.metrics.done && viewer3d.isSupported()) {
     viewer3d.setSnapshot(ev.data, activeProfile.dualVoice);
   }
@@ -167,7 +178,8 @@ function stopLaser() {
     cancelAnimationFrame(laserRaf);
     laserRaf = 0;
   }
-  renderer.setLaserAngle(-1);
+  if (useGLStage) glStage.setLaserAngle(-1);
+  else fallbackRenderer?.setLaserAngle(-1);
   (document.getElementById('laser-state')!).textContent = 'STANDBY';
   (document.getElementById('btn-laser')!).textContent = '▶ Polar Laser Sweep';
 }
@@ -177,9 +189,8 @@ function startLaserSweep() {
     stopLaser();
     return;
   }
-  if (renderer.getViewMode() === '3d') {
-    renderer.setViewMode('2d');
-    (document.getElementById('btn-view-mode')!).textContent = '2D / 3D Relief';
+  if (is3DView) {
+    toggleViewMode();
   }
   const durMs = Math.max(2500, activeProfile.durationSec * 1000);
   const start = performance.now();
@@ -215,9 +226,10 @@ function startLaserSweep() {
       return;
     }
     const ang = t * Math.PI * 2;
-    renderer.setLaserAngle(ang);
+    if (useGLStage) glStage.setLaserAngle(ang);
+    else fallbackRenderer?.setLaserAngle(ang);
     if (chimeOsc && chimeGain && chimeCtx) {
-      const contour = renderer.getContourAtAngle(ang);
+      const contour = useGLStage ? glStage.getContourAtAngle(ang) : (fallbackRenderer?.getContourAtAngle(ang) ?? 0);
       chimeOsc.frequency.setTargetAtTime(440 + contour * 660, chimeCtx.currentTime, 0.02);
       chimeGain.gain.setTargetAtTime(0.015 + contour * 0.045, chimeCtx.currentTime, 0.02);
     }
@@ -681,22 +693,29 @@ document.querySelectorAll<HTMLButtonElement>('.rail-tab').forEach((tab) => {
 });
 
 function toggleViewMode() {
-  const next = renderer.getViewMode() === '2d' ? '3d' : '2d';
-  renderer.setViewMode(next);
-  if (next === '3d' && viewer3d.isSupported()) {
+  is3DView = !is3DView;
+  if (is3DView && viewer3d.isSupported()) {
     stopLaser();
     canvas.hidden = true;
+    hudCanvas.hidden = true;
     canvas3d.hidden = false;
     viewer3d.resize();
     if (latestSnapshot) viewer3d.setSnapshot(latestSnapshot, activeProfile.dualVoice);
     viewer3d.setActive(true);
     document.getElementById('btn-view-mode')!.textContent = '3D Orbit (Active)';
   } else {
+    is3DView = false;
     viewer3d.setActive(false);
     canvas3d.hidden = true;
     canvas.hidden = false;
-    renderer.resize();
-    document.getElementById('btn-view-mode')!.textContent = next === '3d' ? '3D Relief (Active)' : '2D / 3D Relief';
+    if (useGLStage) {
+      hudCanvas.hidden = false;
+      glStage.resize();
+    } else {
+      fallbackRenderer?.setViewMode('2d');
+      fallbackRenderer?.resize();
+    }
+    document.getElementById('btn-view-mode')!.textContent = '2D / 3D Relief';
   }
 }
 

@@ -144,14 +144,21 @@ self.onmessage = (ev: MessageEvent<WorkerRequest>) => {
       crystalHash: fastHash(a, params),
     };
 
-    (self as unknown as Worker).postMessage({
-      type: 'frame',
-      gridSize: N,
-      mask: new Uint8Array(a),
-      heightfield: new Float32Array(c),
-      origin: new Uint8Array(origin),
-      metrics,
-    });
+    const maskCopy = new Uint8Array(a);
+    const heightCopy = new Float32Array(c);
+    const originCopy = new Uint8Array(origin);
+
+    (self as unknown as Worker).postMessage(
+      {
+        type: 'frame',
+        gridSize: N,
+        mask: maskCopy,
+        heightfield: heightCopy,
+        origin: originCopy,
+        metrics,
+      },
+      [maskCopy.buffer, heightCopy.buffer, originCopy.buffer]
+    );
   };
 
   for (let step = 1; step <= params.steps; step++) {
@@ -282,7 +289,7 @@ self.onmessage = (ev: MessageEvent<WorkerRequest>) => {
       emitSnapshot(step, true);
       return;
     }
-    if (step % 45 === 0 || step === params.steps) {
+    if (step % 65 === 0 || step === params.steps) {
       emitSnapshot(step, step === params.steps);
     }
   }
