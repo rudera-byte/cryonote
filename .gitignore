@@ -1,0 +1,7 @@
+web/node_modules/
+web/dist/
+aws/dist/
+engine/cryo_solver
+engine/cryo_solver_lambda
+__pycache__/
+*.pyc

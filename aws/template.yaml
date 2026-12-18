@@ -1,0 +1,276 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: CryoNote — Voice-Encoded Snowflake Physics & Inverse Sky Matching (Serverless, Scale-to-Zero)
+
+Parameters:
+  CodeBucket:
+    Type: String
+    Description: S3 bucket containing packaged Lambda zip artifacts
+  WorkerZipKey:
+    Type: String
+    Default: worker.zip
+  NarratorZipKey:
+    Type: String
+    Default: narrator.zip
+  ApiZipKey:
+    Type: String
+    Default: api.zip
+
+Resources:
+  CryoNoteBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      CorsConfiguration:
+        CorsRules:
+          - AllowedHeaders: ['*']
+            AllowedMethods: [GET, HEAD]
+            AllowedOrigins: ['*']
+
+  CryoNoteCrystals:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: CryoNoteCrystals
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: crystal_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: crystal_id
+          KeyType: HASH
+
+  CryoNoteSolverWorkerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+
+  CryoNoteSolverWorker:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: CryoNoteSolverWorker
+      Runtime: python3.12
+      Architectures: [x86_64]
+      Handler: worker_handler.lambda_handler
+      Role: !GetAtt CryoNoteSolverWorkerRole.Arn
+      MemorySize: 1769
+      Timeout: 30
+      Code:
+        S3Bucket: !Ref CodeBucket
+        S3Key: !Ref WorkerZipKey
+
+  CryoNoteNarratorRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: NarratorAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [dynamodb:PutItem]
+                Resource: !GetAtt CryoNoteCrystals.Arn
+              - Effect: Allow
+                Action: [s3:PutObject]
+                Resource: !Sub '${CryoNoteBucket.Arn}/*'
+              - Effect: Allow
+                Action: [bedrock:InvokeModel]
+                Resource: '*'
+
+  CryoNoteNarrator:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: CryoNoteNarrator
+      Runtime: python3.12
+      Architectures: [x86_64]
+      Handler: narrator_handler.lambda_handler
+      Role: !GetAtt CryoNoteNarratorRole.Arn
+      MemorySize: 512
+      Timeout: 30
+      Environment:
+        Variables:
+          CRYSTALS_TABLE: !Ref CryoNoteCrystals
+          ARTIFACTS_BUCKET: !Ref CryoNoteBucket
+          BEDROCK_MODEL_ID: apac.amazon.nova-lite-v1:0
+      Code:
+        S3Bucket: !Ref CodeBucket
+        S3Key: !Ref NarratorZipKey
+
+  CryoNoteStepFunctionsRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: states.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: InvokeWorkers
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [lambda:InvokeFunction]
+                Resource:
+                  - !GetAtt CryoNoteSolverWorker.Arn
+                  - !GetAtt CryoNoteNarrator.Arn
+
+  CryoNoteSkyMatch:
+    Type: AWS::StepFunctions::StateMachine
+    Properties:
+      StateMachineName: CryoNoteSkyMatch
+      RoleArn: !GetAtt CryoNoteStepFunctionsRole.Arn
+      DefinitionString: !Sub |
+        {
+          "Comment": "CryoNote Inverse Sky Matching — 8-way parallel GG2008 sweep + Bedrock Narrator",
+          "StartAt": "SweepRegimes",
+          "States": {
+            "SweepRegimes": {
+              "Type": "Map",
+              "ItemsPath": "$.regimes",
+              "MaxConcurrency": 8,
+              "ItemSelector": {
+                "regime.$": "$$.Map.Item.Value",
+                "voice_curve.$": "$.voice_curve",
+                "grid_size.$": "$.grid_size",
+                "steps.$": "$.steps",
+                "target_branching.$": "$.target_branching",
+                "target_radius.$": "$.target_radius"
+              },
+              "Iterator": {
+                "StartAt": "RunPhysicsWorker",
+                "States": {
+                  "RunPhysicsWorker": {
+                    "Type": "Task",
+                    "Resource": "${CryoNoteSolverWorker.Arn}",
+                    "End": true
+                  }
+                }
+              },
+              "ResultPath": "$.candidates",
+              "Next": "AggregateAndNarrate"
+            },
+            "AggregateAndNarrate": {
+              "Type": "Task",
+              "Resource": "${CryoNoteNarrator.Arn}",
+              "Parameters": {
+                "title.$": "$.title",
+                "candidates.$": "$.candidates"
+              },
+              "End": true
+            }
+          }
+        }
+
+  CryoNoteApiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: ApiBackendAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [states:StartExecution, states:DescribeExecution]
+                Resource:
+                  - !Ref CryoNoteSkyMatch
+                  - !Sub 'arn:aws:states:${AWS::Region}:${AWS::AccountId}:execution:CryoNoteSkyMatch:*'
+              - Effect: Allow
+                Action: [dynamodb:PutItem, dynamodb:GetItem, dynamodb:Scan]
+                Resource: !GetAtt CryoNoteCrystals.Arn
+              - Effect: Allow
+                Action: [s3:PutObject, s3:GetObject]
+                Resource: !Sub '${CryoNoteBucket.Arn}/*'
+
+  CryoNoteApiHandler:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: CryoNoteApiHandler
+      Runtime: python3.12
+      Architectures: [x86_64]
+      Handler: api_handler.lambda_handler
+      Role: !GetAtt CryoNoteApiRole.Arn
+      MemorySize: 512
+      Timeout: 15
+      Environment:
+        Variables:
+          STATE_MACHINE_ARN: !Ref CryoNoteSkyMatch
+          CRYSTALS_TABLE: !Ref CryoNoteCrystals
+          ARTIFACTS_BUCKET: !Ref CryoNoteBucket
+      Code:
+        S3Bucket: !Ref CodeBucket
+        S3Key: !Ref ApiZipKey
+
+  CryoNoteHttpApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: CryoNoteHttpApi
+      ProtocolType: HTTP
+      CorsConfiguration:
+        AllowOrigins: ['*']
+        AllowMethods: [GET, POST, OPTIONS]
+        AllowHeaders: ['*']
+
+  CryoNoteApiIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref CryoNoteHttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt CryoNoteApiHandler.Arn
+      PayloadFormatVersion: '2.0'
+
+  CryoNoteApiRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref CryoNoteHttpApi
+      RouteKey: '$default'
+      Target: !Sub 'integrations/${CryoNoteApiIntegration}'
+
+  CryoNoteApiStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref CryoNoteHttpApi
+      StageName: '$default'
+      AutoDeploy: true
+
+  CryoNoteApiPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref CryoNoteApiHandler
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${CryoNoteHttpApi}/*'
+
+Outputs:
+  ApiUrl:
+    Value: !GetAtt CryoNoteHttpApi.ApiEndpoint
+  BucketName:
+    Value: !Ref CryoNoteBucket
+  StateMachineArn:
+    Value: !Ref CryoNoteSkyMatch
