@@ -67,10 +67,10 @@ void main() {
     bg += vec3(0.55, 0.78, 0.95) * ring;
   }
 
-  // Ultra-fine 60-degree crystallographic reticle & concentric rings
+  // Ultra-fine 60-degree crystallographic reticle & 4 concentric rings
   float rDist = length(p);
   float ang = atan(p.y, p.x);
-  float ringLine = smoothstep(0.004, 0.0, abs(fract(rDist * 2.0) - 0.5) / 2.0) * step(rDist, 1.05);
+  float ringLine = smoothstep(0.006, 0.0, abs(fract(rDist * 4.0) - 0.5) / 4.0) * step(rDist, 1.05);
   float spoke = smoothstep(0.003, 0.0, abs(sin(ang * 3.0)) * rDist) * step(rDist, 1.06);
   bg += vec3(0.75, 0.88, 1.0) * (ringLine * 0.05 + spoke * 0.06);
 
@@ -111,7 +111,7 @@ void main() {
       float edgeMask = 1.0 - smoothstep(0.4, 0.98, (mL + mR + mU + mD) * 0.25);
       float internalRib = smoothstep(0.04, 0.28, abs(lap)) * 0.52;
 
-      float isB = uDualVoice * step(0.6, cC.b);
+      float isB = uDualVoice * smoothstep(0.2, 0.8, cC.b);
       vec3 glassBase = mix(vec3(0.66, 0.90, 0.99), vec3(0.98, 0.75, 0.44), isB);
       vec3 glassDeep = mix(vec3(0.10, 0.22, 0.34), vec3(0.28, 0.16, 0.06), isB);
 
@@ -125,10 +125,10 @@ void main() {
     }
   }
 
-  // GPU Polar Laser Sweep Beam
+  // GPU Polar Laser Sweep Beam (trail behind sweeping head)
   if (uLaserAngle >= 0.0 && rDist < 1.06) {
     float beamAng = uLaserAngle - 1.5707963;
-    float dAng = mod(ang - beamAng + 6.2831853, 6.2831853);
+    float dAng = mod(beamAng - ang + 6.2831853, 6.2831853);
     float beam = smoothstep(0.028, 0.0, min(dAng, 6.2831853 - dAng));
     float trail = smoothstep(0.32, 0.0, dAng) * step(dAng, 0.32) * 0.14;
     col += vec3(0.96, 0.73, 0.44) * (beam * 0.85 + trail) * smoothstep(1.06, 0.0, rDist);
@@ -175,14 +175,23 @@ export class CryoWebGLStage {
       const s = gl.createShader(type)!;
       gl.shaderSource(s, src);
       gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+        gl.deleteShader(s);
+        return null;
+      }
       return s;
     };
     const vs = compile(gl.VERTEX_SHADER, VS_QUAD);
     const fs = compile(gl.FRAGMENT_SHADER, FS_STAGE);
+    if (!vs || !fs) return;
     const prog = gl.createProgram()!;
     gl.attachShader(prog, vs);
     gl.attachShader(prog, fs);
     gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      gl.deleteProgram(prog);
+      return;
+    }
     this.program = prog;
 
     this.vao = gl.createVertexArray();
@@ -292,8 +301,11 @@ export class CryoWebGLStage {
     const ctx = this.hudCtx;
     if (!ctx || !this.hudDirty) return;
     this.hudDirty = false;
-    const W = this.hudCanvas.width;
-    const H = this.hudCanvas.height;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const W = this.hudCanvas.width / dpr;
+    const H = this.hudCanvas.height / dpr;
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
     const cx = W * 0.5;
     const cy = H * 0.5;
@@ -317,11 +329,12 @@ export class CryoWebGLStage {
       ctx.stroke();
     }
 
-    // Syllable rings & callout ticks
+    // Syllable rings anchored to actual crystal radius ratio
+    const crystalR = Math.max(maxR * 0.28, (this.snapshot?.metrics.radiusRatio ?? 0.5) * maxR);
     ctx.font = '11px "IBM Plex Mono", monospace';
     for (let i = 0; i < this.syllables.length; i++) {
       const syl = this.syllables[i];
-      const r = Math.max(14, syl.progress * maxR * 0.86);
+      const r = Math.max(12, syl.progress * crystalR);
       const isB = syl.voice === 'B';
       ctx.strokeStyle = isB ? 'rgba(245, 185, 113, 0.24)' : 'rgba(124, 232, 255, 0.18)';
       ctx.setLineDash([3, 5]);
@@ -330,34 +343,36 @@ export class CryoWebGLStage {
       ctx.stroke();
       ctx.setLineDash([]);
 
-      const tickAng = -0.58 + i * 0.18;
+      const tickAng = -0.58 + i * 0.22;
       const x0 = cx + Math.cos(tickAng) * r;
       const y0 = cy + Math.sin(tickAng) * r;
-      const x1 = cx + Math.cos(tickAng) * (maxR * 1.07);
-      const y1 = cy + Math.sin(tickAng) * (maxR * 1.07);
+      const x1 = cx + Math.cos(tickAng) * (maxR * 1.04);
+      const y1 = cy + Math.sin(tickAng) * (maxR * 1.04);
       ctx.strokeStyle = isB ? 'rgba(245, 185, 113, 0.45)' : 'rgba(124, 232, 255, 0.35)';
       ctx.beginPath();
       ctx.moveTo(x0, y0);
       ctx.lineTo(x1, y1);
       ctx.stroke();
       ctx.fillStyle = isB ? '#f5b971' : '#9beeff';
-      ctx.fillText(syl.label, x1 + 5, y1 + 3);
+      const labelX = Math.min(W - 88, x1 + 5);
+      ctx.fillText(syl.label, labelX, y1 + 3);
     }
 
     if (this.scanPoint) {
-      const span = maxR * 2.15;
+      const span = Math.min(W, H) * 0.94;
       const sx = cx + (this.scanPoint.x - 0.5) * span;
       const sy = cy + (this.scanPoint.y - 0.5) * span;
-      ctx.strokeStyle = 'rgba(245, 185, 113, 0.92)';
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(245, 185, 113, 0.95)';
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(sx, sy, 8, 0, Math.PI * 2);
+      ctx.arc(sx, sy, 9, 0, Math.PI * 2);
       ctx.stroke();
       ctx.fillStyle = '#f5b971';
       ctx.beginPath();
-      ctx.arc(sx, sy, 3, 0, Math.PI * 2);
+      ctx.arc(sx, sy, 3.5, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.restore();
   }
 
   public draw() {

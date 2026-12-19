@@ -129,7 +129,7 @@ double extract_number(const std::string& s, const std::string& key, double fallb
     while (pos < s.size() && (s[pos] == ' ' || s[pos] == '\t' || s[pos] == '\n' || s[pos] == '\r')) ++pos;
     char* endptr = nullptr;
     double val = std::strtod(s.c_str() + pos, &endptr);
-    if (endptr == s.c_str() + pos) return fallback;
+    if (endptr == s.c_str() + pos || !std::isfinite(val)) return fallback;
     return val;
 }
 
@@ -285,6 +285,7 @@ int main() {
     int next_checkpoint = 20;
 
     int frozen_count = 1;
+    int actual_steps = 0;
     float rho_sum = 0.0f;
     float beta_sum = 0.0f;
     std::vector<int> attach_list;
@@ -306,6 +307,7 @@ int main() {
 
         rho_sum += rho_t;
         beta_sum += beta_t;
+        ++actual_steps;
 
         const int r0 = std::max(1, min_r - pad);
         const int r1 = std::min(N - 2, max_r + pad);
@@ -474,13 +476,8 @@ int main() {
             // Odd-r offset relative to center -> cube coordinates (q, r_ax, s)
             int dr = r - mid;
             int dc = col - mid;
-            // Convert offset (dc, dr) to axial (q, r_ax) assuming mid parity
-            int q = dc - ((dr - (mid & 1) * (dr & 1)) >> 1);
-            if ((mid & 1) == 0) {
-                q = dc - ((dr - (dr & 1)) >> 1);
-            } else {
-                q = dc - ((dr + (dr & 1)) >> 1);
-            }
+            // Convert offset (dc, dr) to axial (q, r_ax) matching mid parity
+            int q = ((mid & 1) == 0) ? (dc - ((dr - (dr & 1)) >> 1)) : (dc - ((dr + (dr & 1)) >> 1));
             int r_ax = dr;
             int s_ax = -q - r_ax;
             // Rotate 60 deg clockwise in cube coords: (q, r, s) -> (-r, -s, -q)
@@ -501,14 +498,14 @@ int main() {
     }
     float symmetry_score = (sym_total > 0) ? float(sym_matches) / float(sym_total) : 1.0f;
 
-    float mean_rho = rho_sum / float(std::max(1, p.steps));
-    float mean_beta = beta_sum / float(std::max(1, p.steps));
+    float mean_rho = rho_sum / float(std::max(1, actual_steps));
+    float mean_beta = beta_sum / float(std::max(1, actual_steps));
     std::string morph = classify_morphology(branching_index, radius_ratio, mean_rho, mean_beta);
 
     // Deterministic SHA-256 hash of parameters + crystal mask
     Sha256 hasher;
     std::ostringstream param_sig;
-    param_sig << N << ":" << p.steps << ":" << p.rho << ":" << p.beta << ":" << p.kappa << ":" << p.mu << ":" << p.sigma;
+    param_sig << N << ":" << actual_steps << ":" << p.rho << ":" << p.beta << ":" << p.alpha << ":" << p.theta << ":" << p.kappa << ":" << p.mu << ":" << p.gamma << ":" << p.sigma;
     std::string psig = param_sig.str();
     hasher.update(reinterpret_cast<const uint8_t*>(psig.data()), psig.size());
     hasher.update(a.data(), a.size());
@@ -521,7 +518,7 @@ int main() {
     std::cout << "{\n";
     std::cout << "  \"crystal_hash\": \"" << crystal_hash << "\",\n";
     std::cout << "  \"grid_size\": " << N << ",\n";
-    std::cout << "  \"steps\": " << p.steps << ",\n";
+    std::cout << "  \"steps\": " << actual_steps << ",\n";
     std::cout << "  \"frozen_count\": " << frozen_count << ",\n";
     std::cout << "  \"perimeter\": " << perimeter << ",\n";
     std::cout << "  \"radius_ratio\": " << radius_ratio << ",\n";
@@ -531,7 +528,7 @@ int main() {
     std::cout << "  \"elapsed_ms\": " << elapsed_ms << ",\n";
     std::cout << "  \"params\": {\"rho\": " << p.rho << ", \"beta\": " << p.beta << ", \"alpha\": " << p.alpha
               << ", \"theta\": " << p.theta << ", \"kappa\": " << p.kappa << ", \"mu\": " << p.mu
-              << ", \"gamma\": " << p.gamma << ", \"sigma\": " << p.sigma << "},\n";
+              << ", \"gamma\": " << p.gamma << ", \"sigma\": " << std::setprecision(6) << p.sigma << std::setprecision(4) << "},\n";
     std::cout << "  \"phase_log\": [";
     for (size_t i = 0; i < phase_log.size(); ++i) {
         const auto& ph = phase_log[i];

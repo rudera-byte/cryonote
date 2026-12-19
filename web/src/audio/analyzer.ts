@@ -88,12 +88,18 @@ export async function hydratePresetAudio(profile: VoiceProfile): Promise<VoicePr
   return profile;
 }
 
-/** Extract 48 normalized acoustic frames from an AudioBuffer. */
+/** Extract 48 normalized acoustic frames from an AudioBuffer (downmixing stereo to mono). */
 export function extractFramesFromBuffer(buffer: AudioBuffer, numFrames = 48): {
   frames: VoiceFrame[];
   syllables: SyllableMarker[];
 } {
-  const data = buffer.getChannelData(0);
+  const lenSamples = buffer.length;
+  const nCh = buffer.numberOfChannels;
+  const data = new Float32Array(lenSamples);
+  for (let ch = 0; ch < nCh; ch++) {
+    const chData = buffer.getChannelData(ch);
+    for (let i = 0; i < lenSamples; i++) data[i] += chData[i] / nCh;
+  }
   const win = Math.max(1, Math.floor(data.length / numFrames));
   const rawRms: number[] = [];
   const rawZcr: number[] = [];
@@ -150,6 +156,32 @@ export function extractFramesFromBuffer(buffer: AudioBuffer, numFrames = 48): {
   return { frames, syllables };
 }
 
+function resampleFrames(frames: VoiceFrame[], targetLen: number): VoiceFrame[] {
+  if (frames.length === targetLen) return frames;
+  const out: VoiceFrame[] = [];
+  for (let i = 0; i < targetLen; i++) {
+    const pos = (i / Math.max(1, targetLen - 1)) * Math.max(0, frames.length - 1);
+    const idx = Math.round(pos);
+    out.push(frames[Math.min(frames.length - 1, idx)]);
+  }
+  return out;
+}
+
+function resamplePcmLinear(pcm: Float32Array, srcRate: number, dstRate: number): Float32Array {
+  if (srcRate === dstRate) return pcm;
+  const outLen = Math.max(1, Math.round((pcm.length * dstRate) / srcRate));
+  const out = new Float32Array(outLen);
+  const ratio = srcRate / dstRate;
+  for (let i = 0; i < outLen; i++) {
+    const pos = i * ratio;
+    const i0 = Math.floor(pos);
+    const i1 = Math.min(pcm.length - 1, i0 + 1);
+    const t = pos - i0;
+    out[i] = pcm[i0] * (1 - t) + pcm[i1] * t;
+  }
+  return out;
+}
+
 export function concatFloat32(a: Float32Array, b: Float32Array, sr: number): Float32Array {
   const gap = Math.floor(sr * 0.25);
   const out = new Float32Array(a.length + gap + b.length);
@@ -162,8 +194,8 @@ export function combineDualVoice(
   a: { frames: VoiceFrame[]; syllables: SyllableMarker[]; durationSec: number; pcm: Float32Array; sampleRate: number },
   b: { frames: VoiceFrame[]; syllables: SyllableMarker[]; durationSec: number; pcm: Float32Array; sampleRate: number }
 ): VoiceProfile {
-  const half = 24;
-  const combined = [...a.frames.slice(0, half), ...b.frames.slice(0, half)];
+  const combined = [...resampleFrames(a.frames, 24), ...resampleFrames(b.frames, 24)];
+  const bPcm = resamplePcmLinear(b.pcm, b.sampleRate, a.sampleRate);
   const syllables: SyllableMarker[] = [
     ...a.syllables.map((s) => ({ ...s, progress: s.progress * 0.5, voice: 'A' as const })),
     ...b.syllables.map((s) => ({ ...s, progress: 0.5 + s.progress * 0.5, voice: 'B' as const })),
@@ -174,10 +206,10 @@ export function combineDualVoice(
     subtitle: 'Voice A (Inner Core) × Voice B (Outer Halo)',
     dualVoice: true,
     splitRatio: 0.5,
-    durationSec: a.durationSec + b.durationSec,
+    durationSec: a.durationSec + 0.25 + b.durationSec,
     frames: combined,
     syllables,
-    pcm: concatFloat32(a.pcm, b.pcm, a.sampleRate),
+    pcm: concatFloat32(a.pcm, bPcm, a.sampleRate),
     sampleRate: a.sampleRate,
   };
 }

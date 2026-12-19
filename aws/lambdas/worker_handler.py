@@ -29,6 +29,7 @@ def lambda_handler(event, context):
         input=json.dumps(payload),
         text=True,
         capture_output=True,
+        timeout=20,
         check=True,
     )
     sim = json.loads(proc.stdout)

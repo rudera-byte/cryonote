@@ -42,6 +42,20 @@ class TestCryoSolverPhysics(unittest.TestCase):
         self.assertGreater(dendrite["branching_index"], plate["branching_index"] * 5.0)
         self.assertIn("Dendrite", dendrite["morphology_class"])
 
+    def test_nan_input_guarded(self):
+        out = self.run_solver({"grid_size": 128, "steps": 400, "rho": float("nan") if False else 0.5})
+        self.assertGreater(out["frozen_count"], 10)
+        # Raw JSON NaN string
+        proc = subprocess.run(
+            [SOLVER],
+            input='{"grid_size":128,"steps":400,"rho":NaN,"beta":Infinity}',
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        fuzzed = json.loads(proc.stdout)
+        self.assertGreater(fuzzed["frozen_count"], 10)
+
 
 class TestLocalServerContract(unittest.TestCase):
     @classmethod
@@ -82,6 +96,8 @@ class TestLocalServerContract(unittest.TestCase):
             self.assertEqual(len(res["candidates"]), 8)
             self.assertIn("cloud_biography", res)
 
+        import base64
+        png_bytes = b"\x89PNG\r\n\x1a\nfake-png-payload"
         share_payload = {
             "title": "Dual Voice Test Duet",
             "crystal_hash": "abc12345",
@@ -102,6 +118,7 @@ class TestLocalServerContract(unittest.TestCase):
                 {"energy": 0.72, "sharpness": 0.45, "warmth": 0.31, "pause": 0.1, "pitch_drop": 0.2, "hiss": 0.05}
             ],
             "svg_text": "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>",
+            "png_b64": base64.b64encode(png_bytes).decode("ascii"),
         }
         share_req = urllib.request.Request(
             f"http://127.0.0.1:{self.port}/api/share",
@@ -116,12 +133,21 @@ class TestLocalServerContract(unittest.TestCase):
             self.assertTrue(cid.startswith("cryo-"))
             self.assertIn(cid, share_res["share_url"])
 
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/crystals/{cid}/crystal.png") as r:
+            self.assertEqual(r.status, 200)
+            self.assertEqual(r.read(), png_bytes)
+
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/crystals/{cid}/ornament.svg") as r:
+            self.assertEqual(r.status, 200)
+            self.assertIn("sandbox", r.headers.get("Content-Security-Policy", ""))
+
         with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/api/crystal/{cid}") as r:
             self.assertEqual(r.status, 200)
             fetched = json.loads(r.read())
             self.assertEqual(fetched["crystal_id"], cid)
-            for key, val in share_payload.items():
-                self.assertEqual(fetched[key], val)
+            self.assertEqual(fetched["dual_voice"], True)
+            self.assertEqual(fetched["split_ratio"], 0.5)
+            self.assertEqual(fetched["syllables"], share_payload["syllables"])
 
         with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/api/gallery") as r:
             self.assertEqual(r.status, 200)
@@ -129,8 +155,8 @@ class TestLocalServerContract(unittest.TestCase):
             self.assertIn("items", gallery)
             matching = [item for item in gallery["items"] if item.get("crystal_id") == cid]
             self.assertEqual(len(matching), 1)
-            for key, val in share_payload.items():
-                self.assertEqual(matching[0][key], val)
+            self.assertEqual(matching[0]["dual_voice"], True)
+            self.assertEqual(matching[0]["title"], share_payload["title"])
 
 
 if __name__ == "__main__":

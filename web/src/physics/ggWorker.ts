@@ -88,7 +88,7 @@ self.onmessage = (ev: MessageEvent<WorkerRequest>) => {
 
   const maxHalf = mid - 4;
   const pad = 28;
-  const attachList = new Int32Array(4096);
+  let attachList = new Int32Array(16384);
   const nb = new Int32Array(6);
 
   const fillNeighbors = (r: number, col: number) => {
@@ -132,11 +132,34 @@ self.onmessage = (ev: MessageEvent<WorkerRequest>) => {
     const meanBeta = betaSum / Math.max(1, step);
     const morphologyClass = classifyMorphology(branchingIndex, radiusRatio, meanRho, meanBeta);
 
+    // Real 6-fold D6 rotational symmetry check via odd-r offset -> cube coords -> 60 deg rotation
+    let symMatches = 0;
+    let symTotal = 0;
+    for (let r = Math.max(1, minR); r <= Math.min(N - 2, maxR); r++) {
+      for (let col = Math.max(1, minC); col <= Math.min(N - 2, maxC); col++) {
+        if (!a[r * N + col]) continue;
+        const dr = r - mid;
+        const dc = col - mid;
+        const q = (mid & 1) === 0 ? dc - ((dr - (dr & 1)) >> 1) : dc - ((dr + (dr & 1)) >> 1);
+        const rAx = dr;
+        const sAx = -q - rAx;
+        const rq = -rAx;
+        const rr = -sAx;
+        const rOut = mid + rr;
+        const cOut = (mid & 1) === 0 ? mid + rq + ((rr - (rr & 1)) >> 1) : mid + rq + ((rr + (rr & 1)) >> 1);
+        symTotal++;
+        if (rOut >= 0 && rOut < N && cOut >= 0 && cOut < N && a[rOut * N + cOut]) {
+          symMatches++;
+        }
+      }
+    }
+    const symmetryScore = symTotal > 0 ? symMatches / symTotal : 1.0;
+
     const metrics: CrystalMetrics = {
       frozenCount,
       radiusRatio,
       branchingIndex,
-      symmetryScore: params.sigma > 0 ? 0.94 : 1.0,
+      symmetryScore,
       morphologyClass,
       step,
       totalSteps: params.steps,
@@ -241,7 +264,12 @@ self.onmessage = (ev: MessageEvent<WorkerRequest>) => {
         }
 
         if (doAttach) {
-          if (attachCount < attachList.length) attachList[attachCount++] = idx;
+          if (attachCount >= attachList.length) {
+            const grown = new Int32Array(attachList.length * 2);
+            grown.set(attachList);
+            attachList = grown;
+          }
+          attachList[attachCount++] = idx;
         } else {
           dNext[idx] += muT * b[idx] + params.gamma * c[idx];
           b[idx] *= 1 - muT;

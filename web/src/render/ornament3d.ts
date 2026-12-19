@@ -101,14 +101,23 @@ export class Ornament3DViewer {
       const s = gl.createShader(type)!;
       gl.shaderSource(s, src);
       gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+        gl.deleteShader(s);
+        return null;
+      }
       return s;
     };
     const vs = compile(gl.VERTEX_SHADER, VS_SRC);
     const fs = compile(gl.FRAGMENT_SHADER, FS_SRC);
+    if (!vs || !fs) return;
     const prog = gl.createProgram()!;
     gl.attachShader(prog, vs);
     gl.attachShader(prog, fs);
     gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      gl.deleteProgram(prog);
+      return;
+    }
     this.program = prog;
     this.vao = gl.createVertexArray();
     this.vbo = gl.createBuffer();
@@ -231,10 +240,10 @@ export class Ornament3DViewer {
             pushTri(wx0, wy0, zLow, wx1, wy1, zTop, wx0, wy0, zTop, nx, ny, 0, cr * 0.8, cg * 0.8, cb * 0.85);
           }
         };
-        wall(r - step, c, x0, y0, x1, y0, 0, 1);
-        wall(r + step, c, x1, y1, x0, y1, 0, -1);
-        wall(r, c - step, x0, y1, x0, y0, -1, 0);
-        wall(r, c + step, x1, y0, x1, y1, 1, 0);
+        wall(r - step, c, x1, y0, x0, y0, 0, 1);
+        wall(r + step, c, x0, y1, x1, y1, 0, -1);
+        wall(r, c - step, x0, y0, x0, y1, -1, 0);
+        wall(r, c + step, x1, y1, x1, y0, 1, 0);
       }
     }
 

@@ -26,6 +26,8 @@ DECEMBER_SOUNDINGS = [
 
 EXECUTIONS = {}
 CRYSTALS = {}
+PNG_BLOBS = {}
+SVG_BLOBS = {}
 
 
 def run_worker(regime, voice_curve, target_branching, target_radius):
@@ -77,15 +79,31 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith("/crystals/") and self.path.endswith("/crystal.png"):
             cid = self.path.split("/")[2]
-            png_bytes = CRYSTALS.get(cid, {}).get("_png_bytes")
+            png_bytes = PNG_BLOBS.get(cid)
             if not png_bytes:
                 return self._send(404, {"error": "PNG not found"})
             self.send_response(200)
             self.send_header("Content-Type", "image/png")
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Content-Length", str(len(png_bytes)))
             self.end_headers()
             self.wfile.write(png_bytes)
+            return
+        if self.path.startswith("/crystals/") and self.path.endswith("/ornament.svg"):
+            cid = self.path.split("/")[2]
+            svg_bytes = SVG_BLOBS.get(cid)
+            if not svg_bytes:
+                return self._send(404, {"error": "SVG not found"})
+            self.send_response(200)
+            self.send_header("Content-Type", "image/svg+xml; charset=utf-8")
+            self.send_header("Content-Security-Policy", "default-src 'none'; sandbox")
+            self.send_header("Content-Disposition", 'attachment; filename="ornament.svg"')
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Content-Length", str(len(svg_bytes)))
+            self.end_headers()
+            self.wfile.write(svg_bytes)
             return
         if self.path == "/api/health":
             return self._send(200, {"ok": True, "mode": "local", "region": "local-cpp"})
@@ -98,7 +116,18 @@ class Handler(BaseHTTPRequestHandler):
             res = CRYSTALS.get(cid)
             return self._send(200 if res else 404, res or {"error": "Not found"})
         if self.path == "/api/gallery":
-            items = list(CRYSTALS.values())[-12:][::-1]
+            items = [
+                {
+                    "crystal_id": it.get("crystal_id", ""),
+                    "title": it.get("title", "Crystal"),
+                    "crystal_hash": it.get("crystal_hash", ""),
+                    "morphology_class": it.get("morphology_class", ""),
+                    "branching_index": str(it.get("branching_index", "")),
+                    "created_at": it.get("created_at", ""),
+                    "dual_voice": bool(it.get("dual_voice", False)),
+                }
+                for it in list(CRYSTALS.values())[-12:][::-1]
+            ]
             return self._send(200, {"items": items})
         self._send(404, {"error": "Not found"})
 
@@ -137,15 +166,21 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/share":
             cid = f"cryo-{uuid.uuid4().hex[:8]}"
             png_b64 = body.pop("png_b64", "")
+            svg_text = body.pop("svg_text", "")
             if png_b64:
-                body["_png_bytes"] = base64.b64decode(png_b64)
+                PNG_BLOBS[cid] = base64.b64decode(png_b64)
                 body["has_optical_png"] = True
+            if svg_text:
+                SVG_BLOBS[cid] = svg_text.encode("utf-8")
             body["crystal_id"] = cid
+            body["record_type"] = "shared_crystal"
+            body["created_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             CRYSTALS[cid] = body
             return self._send(200, {
                 "crystal_id": cid,
                 "share_url": f"http://localhost:5173/#crystal={cid}",
                 "png_url": f"http://localhost:8787/crystals/{cid}/crystal.png",
+                "svg_url": f"http://localhost:8787/crystals/{cid}/ornament.svg",
             })
         self._send(404, {"error": "Not found"})
 

@@ -8,6 +8,28 @@ import { CryoWebGLStage } from './render/cryoWebGLStage';
 import { Ornament3DViewer } from './render/ornament3d';
 import type { CrystalGridSnapshot, GalleryItem, SimParams, SkyMatchResult, SyllableMarker, VoiceProfile } from './types';
 
+function esc(v: unknown): string {
+  return String(v ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+let toastTimer = 0;
+function showToast(msg: string, warn = false) {
+  const existing = document.getElementById('cryo-toast');
+  if (existing) existing.remove();
+  const el = document.createElement('div');
+  el.id = 'cryo-toast';
+  el.className = warn ? 'toast-banner warn' : 'toast-banner';
+  el.textContent = msg;
+  document.body.appendChild(el);
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => el.remove(), 4200);
+}
+
 const presets = getBuiltinPresets();
 let activeProfile: VoiceProfile = presets[0];
 let activeTab: 'capture' | 'physics' | 'aws' | 'export' = 'capture';
@@ -20,19 +42,28 @@ let recChunks: Blob[] = [];
 
 const simParams: SimParams = {
   gridSize: 224,
-  steps: 1800,
-  rho: 0.56,
-  beta: 1.48,
+  steps: 2600,
+  rho: 0.59,
+  beta: 1.38,
   alpha: 0.14,
   theta: 0.025,
-  kappa: 0.022,
-  mu: 0.048,
+  kappa: 0.024,
+  mu: 0.044,
   gamma: 0.0001,
   sigma: 0.00003,
 };
 
 let latestSnapshot: CrystalGridSnapshot | null = null;
-let cachedOpticalRecord: { hash: string; pngBlob: Blob; icePixelCount: number; encodedSamples: number; durationSec: number; capacitySec: number } | null = null;
+let cachedOpticalRecord: {
+  hash: string;
+  pngBlob: Blob;
+  icePixelCount: number;
+  encodedSamples: number;
+  totalInputSamples: number;
+  truncated: boolean;
+  durationSec: number;
+  capacitySec: number;
+} | null = null;
 let loadedOpticalRecord: (DecodedIceRecord & { imageUrl: string; filename: string }) | null = null;
 let skyResult: SkyMatchResult | null = null;
 let skyBusy = false;
@@ -43,6 +74,7 @@ let galleryItems: GalleryItem[] = [];
 let playCtx: AudioContext | null = null;
 let playSource: AudioBufferSourceNode | null = null;
 let laserRaf = 0;
+let isDecoding = false;
 
 const app = document.getElementById('app')!;
 app.innerHTML = `
@@ -51,7 +83,7 @@ app.innerHTML = `
       <div class="brand">
         <div class="brand-mark"></div>
         <span>CRYONOTE</span>
-        <span class="brand-sub">OPTICAL ICE RECORD · GRAVNER–GRIFFEATH (2008)</span>
+        <span class="brand-sub">Freeze a loved one's voice inside a playable snowflake .PNG</span>
       </div>
       <div class="header-badges">
         <span class="pill" id="backend-pill"><span class="dot"></span><span id="backend-label">Checking AWS...</span></span>
@@ -62,12 +94,12 @@ app.innerHTML = `
     <main class="stage-pane" id="stage-dropzone">
       <div class="stage-canvas-wrap">
         <canvas id="cryo-canvas"></canvas>
+        <img id="optical-png-preview" hidden alt="Loaded Optical Ice Record" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;"/>
         <canvas id="cryo-hud-canvas"></canvas>
         <canvas id="cryo-3d-canvas" hidden></canvas>
-        <img id="optical-png-preview" hidden alt="Loaded Optical Ice Record" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;"/>
         <div class="stage-overlay-top">
           <div class="reticle-readout" id="stage-readout">
-            SPECIMEN: <strong id="specimen-title">${activeProfile.title}</strong><br/>
+            SPECIMEN: <strong id="specimen-title">${esc(activeProfile.title)}</strong><br/>
             CLASS: <strong id="specimen-class">Nucleating…</strong> · DUAL: <span class="amber" id="specimen-dual">OFF</span>
           </div>
           <div class="reticle-readout" id="laser-readout">
@@ -93,11 +125,11 @@ app.innerHTML = `
     </main>
 
     <aside class="rail-pane">
-      <nav class="rail-tabs">
-        <button class="rail-tab active" data-tab="capture">1. Capture</button>
-        <button class="rail-tab" data-tab="physics">2. Physics</button>
-        <button class="rail-tab" data-tab="aws">3. AWS Sky</button>
-        <button class="rail-tab" data-tab="export">4. Export</button>
+      <nav class="rail-tabs" role="tablist">
+        <button class="rail-tab active" role="tab" data-tab="capture">1. Capture</button>
+        <button class="rail-tab" role="tab" data-tab="physics">2. Physics</button>
+        <button class="rail-tab" role="tab" data-tab="aws">3. AWS Sky</button>
+        <button class="rail-tab" role="tab" data-tab="export">4. Export</button>
       </nav>
       <div class="rail-body" id="rail-body"></div>
     </aside>
@@ -136,7 +168,9 @@ worker.onmessage = (ev: MessageEvent<{ type: string } & CrystalGridSnapshot>) =>
   }
   updateTelemetry(ev.data);
   if (ev.data.metrics.done && activeTab === 'export') {
-    ensureOpticalRecord().then(() => renderRail());
+    ensureOpticalRecord().then(() => {
+      if (activeTab === 'export') renderRail();
+    });
   }
 };
 
@@ -172,15 +206,24 @@ async function ensureOpticalRecord() {
     pngBlob: res.pngBlob,
     icePixelCount: res.icePixelCount,
     encodedSamples: res.encodedSamples,
+    totalInputSamples: res.totalInputSamples,
+    truncated: res.truncated,
     durationSec: res.durationSec,
     capacitySec: res.capacitySec,
   };
   return cachedOpticalRecord;
 }
 
-function runSimulation() {
+function clearLoadedOptical() {
+  if (loadedOpticalRecord?.imageUrl) {
+    URL.revokeObjectURL(loadedOpticalRecord.imageUrl);
+  }
   loadedOpticalRecord = null;
   pngPreview.hidden = true;
+}
+
+function runSimulation() {
+  clearLoadedOptical();
   cachedOpticalRecord = null;
   skyResult = null;
   shareUrl = null;
@@ -194,6 +237,7 @@ function runSimulation() {
 }
 
 function stopLaser() {
+  isDecoding = false;
   if (playSource) {
     try {
       playSource.stop();
@@ -217,29 +261,41 @@ function stopLaser() {
 }
 
 async function playFromIcePixels() {
-  if (laserRaf) {
+  if (laserRaf || isDecoding) {
     stopLaser();
     return;
   }
   if (is3DView) toggleViewMode();
+  isDecoding = true;
 
   let decoded: DecodedIceRecord;
-  if (loadedOpticalRecord) {
-    decoded = loadedOpticalRecord;
-  } else {
-    (document.getElementById('laser-state')!).textContent = 'ETCHING PNG…';
-    const rec = await ensureOpticalRecord();
-    if (!rec) {
-      alert('Wait for crystal growth to complete first.');
-      stopLaser();
-      return;
+  try {
+    if (loadedOpticalRecord) {
+      decoded = loadedOpticalRecord;
+    } else {
+      (document.getElementById('laser-state')!).textContent = 'ETCHING PNG…';
+      const rec = await ensureOpticalRecord();
+      if (!isDecoding) return;
+      if (!rec) {
+        showToast('Wait for crystal growth to complete first.', true);
+        stopLaser();
+        return;
+      }
+      // Honest round-trip: decode straight back out of the PNG pixels & revoke temp URL
+      decoded = await decodeOpticalIcePNG(rec.pngBlob, true);
+      if (!isDecoding) return;
     }
-    // Honest round-trip: decode the audio straight back out of the PNG pixels!
-    decoded = await decodeOpticalIcePNG(rec.pngBlob);
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : 'Optical PNG decode failed', true);
+    stopLaser();
+    return;
   }
+  isDecoding = false;
 
   playCtx = playCtx || new AudioContext();
-  if (playCtx.state === 'suspended') await playCtx.resume();
+  if (playCtx.state === 'suspended') {
+    await playCtx.resume().catch(() => {});
+  }
   const buf = playCtx.createBuffer(1, decoded.pcm.length, decoded.sampleRate);
   buf.getChannelData(0).set(decoded.pcm);
   playSource = playCtx.createBufferSource();
@@ -273,28 +329,29 @@ async function playFromIcePixels() {
   laserRaf = requestAnimationFrame(tick);
 }
 
-async function loadOpticalPNGFile(blob: Blob, filename: string) {
+async function loadOpticalPNGFile(blob: Blob, filename: string, autoPlay = false) {
   stopLaser();
   try {
-    const decoded = await decodeOpticalIcePNG(blob);
+    const decoded = await decodeOpticalIcePNG(blob, false);
+    clearLoadedOptical();
     loadedOpticalRecord = { ...decoded, filename };
     pngPreview.src = decoded.imageUrl;
     pngPreview.hidden = false;
     (document.getElementById('specimen-title')!).textContent = filename;
     (document.getElementById('specimen-class')!).textContent = `Optical PNG (${decoded.icePixelCount.toLocaleString()} px)`;
+    showToast(`Decoded ${decoded.durationSec.toFixed(1)}s @ ${decoded.sampleRate} Hz from PNG pixels.`);
     renderRail();
-    playFromIcePixels();
+    if (autoPlay) playFromIcePixels();
   } catch (err) {
-    alert(err instanceof Error ? err.message : 'Invalid Optical Ice Record PNG');
+    showToast(err instanceof Error ? err.message : 'Invalid Optical Ice Record PNG', true);
   }
 }
 
 async function loadCrystalById(id: string) {
   stopLaser();
-  // Option 1 Proof: fetch crystal.png directly from S3 (zero audio files!)
   const pngBlob = await fetchOpticalPNG(id);
   if (pngBlob) {
-    await loadOpticalPNGFile(pngBlob, `${id}.png`);
+    await loadOpticalPNGFile(pngBlob, `${id}.png`, false);
     return;
   }
   const saved = await fetchCrystal(id);
@@ -317,6 +374,11 @@ async function loadCrystalById(id: string) {
     };
     runSimulation();
     renderRail();
+  } else {
+    showToast(`Crystal ${id} not found — showing default specimen.`, true);
+    await hydratePresetAudio(activeProfile).catch(() => {});
+    runSimulation();
+    renderRail();
   }
 }
 
@@ -336,13 +398,14 @@ async function toggleRecord(target: 'A' | 'B') {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     recChunks = [];
     recTarget = target;
-    mediaRecorder = new MediaRecorder(stream);
+    const mime = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '';
+    mediaRecorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
     mediaRecorder.ondataavailable = (e) => {
       if (e.data.size > 0) recChunks.push(e.data);
     };
     mediaRecorder.onstop = async () => {
       stream.getTracks().forEach((t) => t.stop());
-      const blob = new Blob(recChunks, { type: 'audio/webm' });
+      const blob = new Blob(recChunks, { type: mediaRecorder?.mimeType || 'audio/webm' });
       const ctx = new AudioContext();
       const buf = await ctx.decodeAudioData(await blob.arrayBuffer());
       const { frames, syllables } = extractFramesFromBuffer(buf);
@@ -352,6 +415,7 @@ async function toggleRecord(target: 'A' | 'B') {
 
       if (dualVoiceMode && recTarget === 'A') {
         voiceAData = { frames, syllables, durationSec: buf.duration, pcm, sampleRate: sr };
+        showToast(`Voice A saved (${buf.duration.toFixed(1)}s). Now record Voice B.`);
         renderRail();
         return;
       }
@@ -381,31 +445,40 @@ async function toggleRecord(target: 'A' | 'B') {
       if (isRecording) mediaRecorder?.stop();
     }, 10000);
   } catch {
-    alert('Microphone access was denied or unavailable. Use a keepsake preset or upload an audio file.');
+    showToast('Microphone access denied or unavailable. Use a keepsake preset or upload audio.', true);
   }
 }
 
 async function handleAudioFile(file: File) {
-  const ctx = new AudioContext();
-  const buf = await ctx.decodeAudioData(await file.arrayBuffer());
-  const { frames, syllables } = extractFramesFromBuffer(buf);
-  const pcm = new Float32Array(buf.getChannelData(0));
-  const sr = buf.sampleRate;
-  await ctx.close();
-  activeProfile = {
-    id: `file-${Date.now()}`,
-    title: file.name.replace(/\.[^.]+$/, ''),
-    subtitle: `${buf.duration.toFixed(1)}s uploaded voice`,
-    dualVoice: false,
-    splitRatio: 1,
-    durationSec: buf.duration,
-    frames,
-    syllables,
-    pcm,
-    sampleRate: sr,
-  };
-  runSimulation();
-  renderRail();
+  try {
+    const ctx = new AudioContext();
+    const buf = await ctx.decodeAudioData(await file.arrayBuffer());
+    const { frames, syllables } = extractFramesFromBuffer(buf);
+    const len = buf.length;
+    const pcm = new Float32Array(len);
+    for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+      const d = buf.getChannelData(ch);
+      for (let i = 0; i < len; i++) pcm[i] += d[i] / buf.numberOfChannels;
+    }
+    const sr = buf.sampleRate;
+    await ctx.close();
+    activeProfile = {
+      id: `file-${Date.now()}`,
+      title: file.name.replace(/\.[^.]+$/, ''),
+      subtitle: `${buf.duration.toFixed(1)}s uploaded voice`,
+      dualVoice: false,
+      splitRatio: 1,
+      durationSec: buf.duration,
+      frames,
+      syllables,
+      pcm,
+      sampleRate: sr,
+    };
+    runSimulation();
+    renderRail();
+  } catch {
+    showToast('Could not decode audio file. Try WAV or MP3.', true);
+  }
 }
 
 async function triggerSkyMatch() {
@@ -423,7 +496,7 @@ async function triggerSkyMatch() {
     for (let i = 0; i < 40; i++) {
       const res = await pollSkyMatch(execution_id);
       skyResult = res;
-      renderRail();
+      if (activeTab === 'aws') renderRail();
       if (res.status === 'SUCCEEDED' || res.status === 'FAILED') break;
       await new Promise((r) => setTimeout(r, 900));
     }
@@ -435,7 +508,7 @@ async function triggerSkyMatch() {
     };
   } finally {
     skyBusy = false;
-    renderRail();
+    if (activeTab === 'aws') renderRail();
   }
 }
 
@@ -469,14 +542,14 @@ function renderRail() {
 
     body.innerHTML = `
       <div>
-        <div class="section-label">Warm Voice Keepsakes (Real Speech)</div>
+        <div class="section-label">Warm Voice Keepsakes (Polly Neural Presets)</div>
         <div class="preset-list">
           ${presets
             .map(
               (p) => `
-            <button class="preset-btn ${activeProfile.id === p.id && !loadedOpticalRecord ? 'selected' : ''}" data-preset="${p.id}">
-              <div class="preset-title"><span>${p.title}</span><span>${p.dualVoice ? 'DUAL' : 'VOICE'}</span></div>
-              <div class="preset-sub">${p.subtitle}</div>
+            <button class="preset-btn ${activeProfile.id === p.id && !loadedOpticalRecord ? 'selected' : ''}" data-preset="${esc(p.id)}">
+              <div class="preset-title"><span>${esc(p.title)}</span><span>${p.dualVoice ? 'DUAL' : 'VOICE'}</span></div>
+              <div class="preset-sub">${esc(p.subtitle)}</div>
             </button>`
             )
             .join('')}
@@ -487,7 +560,7 @@ function renderRail() {
         <div class="section-label">Record Loved One's Voice / Dual-Voice</div>
         <label class="mono-note" style="display:flex;align-items:center;gap:8px;cursor:pointer;">
           <input type="checkbox" id="chk-dual" ${dualVoiceMode ? 'checked' : ''}/>
-          Dual-Voice Mode (Voice A inner core + Voice B outer halo)
+          Dual-Voice Duet (Voice A inner core + Voice B outer halo)
         </label>
         <div class="btn-row">
           <button class="btn ${isRecording && recTarget === 'A' ? 'recording' : 'primary'}" id="btn-rec-a">
@@ -505,12 +578,13 @@ function renderRail() {
             <input type="file" id="inp-audio" accept="audio/*" hidden/>
           </label>
         </div>
+        ${voiceAData && dualVoiceMode ? `<div class="mono-note" style="color:var(--ok-green);">Voice A saved (${voiceAData.durationSec.toFixed(1)}s). Record Voice B next.</div>` : ''}
       </div>
 
       <div class="card">
         <div class="section-label">Decode Optical Ice Record (.PNG) Offline</div>
         <div class="mono-note">
-          Drop any <strong>cryonote-*.png</strong> onto the snowflake stage—or load it here—to play the etched voice straight out of the ice pixels with zero internet.
+          Drop any <strong>cryonote-record-*.png</strong> onto the stage—or load it here—to play the etched voice straight from the pixels with zero internet.
         </div>
         <div class="btn-row">
           <label class="btn amber" style="cursor:pointer;">
@@ -520,7 +594,7 @@ function renderRail() {
         </div>
         ${
           loadedOpticalRecord
-            ? `<div class="mono-note" style="color:var(--ok-green);">Decoded ${loadedOpticalRecord.durationSec.toFixed(1)}s @ ${loadedOpticalRecord.sampleRate} Hz from ${loadedOpticalRecord.icePixelCount.toLocaleString()} ice pixels.</div>`
+            ? `<div class="mono-note" style="color:var(--ok-green);">Decoded ${loadedOpticalRecord.durationSec.toFixed(1)}s @ ${loadedOpticalRecord.sampleRate} Hz from ${loadedOpticalRecord.icePixelCount.toLocaleString()} ice pixels. Press Play!</div>`
             : ''
         }
       </div>
@@ -536,12 +610,12 @@ function renderRail() {
               <div class="section-label">Live DynamoDB Crystal Archive (${galleryItems.length})</div>
               <div class="preset-list">
                 ${galleryItems
-                  .slice(0, 5)
+                  .slice(0, 6)
                   .map(
                     (g) => `
-                  <button class="preset-btn ${activeProfile.id === g.crystal_id ? 'selected' : ''}" data-gallery="${g.crystal_id}">
-                    <div class="preset-title"><span>${g.title}</span><span>${g.dual_voice ? 'DUAL' : g.crystal_id.slice(-4)}</span></div>
-                    <div class="preset-sub">${g.morphology_class} · ${g.crystal_hash}</div>
+                  <button class="preset-btn ${activeProfile.id === g.crystal_id ? 'selected' : ''}" data-gallery="${esc(g.crystal_id)}">
+                    <div class="preset-title"><span>${esc(g.title)}</span><span>${g.dual_voice ? 'DUAL' : esc(g.crystal_id.slice(-4))}</span></div>
+                    <div class="preset-sub">${esc(g.morphology_class)} · ${esc(g.crystal_hash)}</div>
                   </button>`
                   )
                   .join('')}
@@ -570,7 +644,6 @@ function renderRail() {
     });
     (document.getElementById('chk-dual') as HTMLInputElement).onchange = (e) => {
       dualVoiceMode = (e.target as HTMLInputElement).checked;
-      voiceAData = null;
       renderRail();
     };
     document.getElementById('btn-rec-a')!.onclick = () => toggleRecord('A');
@@ -581,7 +654,7 @@ function renderRail() {
     };
     (document.getElementById('inp-png') as HTMLInputElement).onchange = (e) => {
       const f = (e.target as HTMLInputElement).files?.[0];
-      if (f) loadOpticalPNGFile(f, f.name);
+      if (f) loadOpticalPNGFile(f, f.name, true);
     };
   } else if (activeTab === 'physics') {
     const sliders: Array<{ key: keyof SimParams; label: string; min: number; max: number; step: number }> = [
@@ -590,7 +663,7 @@ function renderRail() {
       { key: 'kappa', label: 'Direct Freeze κ', min: 0.004, max: 0.06, step: 0.002 },
       { key: 'mu', label: 'Boundary Melt μ', min: 0.01, max: 0.14, step: 0.005 },
       { key: 'sigma', label: 'Vapor Noise σ', min: 0, max: 0.00012, step: 0.00001 },
-      { key: 'steps', label: 'Growth Ticks', min: 800, max: 2600, step: 200 },
+      { key: 'steps', label: 'Growth Ticks', min: 1000, max: 3600, step: 200 },
     ];
     body.innerHTML = `
       <div class="card">
@@ -599,9 +672,9 @@ function renderRail() {
           .map(
             (s) => `
           <div class="param-row">
-            <span>${s.label}</span>
-            <span>${simParams[s.key]}</span>
-            <input type="range" data-param="${s.key}" min="${s.min}" max="${s.max}" step="${s.step}" value="${simParams[s.key]}"/>
+            <span>${esc(s.label)}</span>
+            <span>${esc(simParams[s.key])}</span>
+            <input type="range" data-param="${esc(s.key)}" min="${s.min}" max="${s.max}" step="${s.step}" value="${simParams[s.key]}"/>
           </div>`
           )
           .join('')}
@@ -629,7 +702,7 @@ function renderRail() {
           <span class="aws-flow-node">DynamoDB + S3 + Bedrock</span>
         </div>
         <div class="mono-note">
-          Fans out 8 winter atmospheric soundings (live Open-Meteo temperatures + December climatology) across parallel C++ Lambda workers, logs provenance to DynamoDB + S3, and authors a grounded Cloud Biography.
+          Fans out 8 winter cloud-deck soundings (Open-Meteo live weather + climatology) across parallel C++17 Lambda workers, logs provenance to DynamoDB + S3, and authors a grounded Cloud Biography.
         </div>
         <div class="btn-row">
           <button class="btn primary" id="btn-sky-match" ${skyBusy ? 'disabled' : ''}>
@@ -640,16 +713,16 @@ function renderRail() {
       ${
         skyResult
           ? `<div class="card">
-              <div class="section-label">Execution: ${skyResult.status} (${skyResult.total_elapsed_ms ? Math.round(skyResult.total_elapsed_ms) + ' ms' : '…'})</div>
+              <div class="section-label">Execution: ${esc(skyResult.status)} (${skyResult.total_elapsed_ms ? Math.round(skyResult.total_elapsed_ms) + ' ms' : '…'})</div>
               ${
                 skyResult.matched_sounding
-                  ? `<div class="mono-note">Closest Sky: <strong style="color:var(--ice-cyan)">${skyResult.matched_sounding.location} (${skyResult.matched_sounding.temp_c}°C)</strong> · ${skyResult.matched_sounding.morphology_class}</div>`
+                  ? `<div class="mono-note">Closest Sky: <strong style="color:var(--ice-cyan)">${esc(skyResult.matched_sounding.location)} (${esc(skyResult.matched_sounding.temp_c)}°C cloud deck)</strong> · ${esc(skyResult.matched_sounding.morphology_class)}</div>`
                   : ''
               }
               ${
                 skyResult.cloud_biography
-                  ? `<div class="bio-box">${skyResult.cloud_biography}</div>
-                     <div class="mono-note">Source: ${skyResult.narrative_source === 'bedrock' ? `Amazon Bedrock (${skyResult.bedrock_model})` : 'Deterministic Physics Narrator (fallback)'}</div>`
+                  ? `<div class="bio-box">${esc(skyResult.cloud_biography)}</div>
+                     <div class="mono-note">Source: ${skyResult.narrative_source === 'bedrock' ? `Amazon Bedrock (${esc(skyResult.bedrock_model)})` : 'Deterministic Physics Narrator (fallback)'}</div>`
                   : ''
               }
               ${
@@ -661,8 +734,8 @@ function renderRail() {
                           .map(
                             (c, i) => `
                           <tr class="${i === 0 ? 'winner' : ''}">
-                            <td>${c.location} (${c.temp_c}°C)</td>
-                            <td>${c.morphology_class}</td>
+                            <td>${esc(c.location)} (${esc(c.temp_c)}°C)</td>
+                            <td>${esc(c.morphology_class)}</td>
                             <td>${c.branching_index.toFixed(1)}</td>
                             <td>${Math.round(c.elapsed_ms)}</td>
                           </tr>`
@@ -677,51 +750,58 @@ function renderRail() {
                   ? `<div class="card" style="padding:8px;gap:4px;margin-top:4px;">
                       <div class="section-label" style="margin-bottom:2px;">AWS Execution Provenance</div>
                       <div class="mono-note" style="font-size:10px;word-break:break-all;">
-                        SFN Exec: ${skyResult.execution_id}<br/>
-                        DynamoDB ID: ${skyResult.crystal_id || '—'}<br/>
-                        S3 Key: ${skyResult.s3_key || '—'}<br/>
-                        Weather: ${skyResult.weather_source || 'december-climatology'}<br/>
-                        Worker Req: ${skyResult.candidates?.[0]?.aws_request_id?.slice(0, 18) || 'local'}…
+                        SFN Exec: ${esc(skyResult.execution_id)}<br/>
+                        DynamoDB ID: ${esc(skyResult.crystal_id || '—')}<br/>
+                        S3 Key: ${esc(skyResult.s3_key || '—')}<br/>
+                        Weather: ${esc(skyResult.weather_source || 'december-climatology')}<br/>
+                        Worker Req: ${esc(skyResult.candidates?.[0]?.aws_request_id?.slice(0, 18) || 'local')}…
                       </div>
                     </div>`
                   : ''
               }
-              ${skyResult.error ? `<div class="mono-note" style="color:#fca5a5;">${skyResult.error}</div>` : ''}
+              ${skyResult.error ? `<div class="mono-note" style="color:#fca5a5;">${esc(skyResult.error)}</div>` : ''}
             </div>`
           : ''
       }
     `;
     document.getElementById('btn-sky-match')!.onclick = () => triggerSkyMatch();
   } else if (activeTab === 'export') {
+    const done = Boolean(latestSnapshot?.metrics.done);
     const recInfo = cachedOpticalRecord
       ? `${cachedOpticalRecord.encodedSamples.toLocaleString()} samples etched into ${cachedOpticalRecord.icePixelCount.toLocaleString()} ice pixels · 8 kHz μ-law (${cachedOpticalRecord.durationSec.toFixed(1)}s / ${cachedOpticalRecord.capacitySec.toFixed(1)}s max).`
       : 'Computing 1024×1024 Optical Ice Record…';
+    const truncWarn = cachedOpticalRecord?.truncated
+      ? `<div class="mono-note" style="color:#fca5a5;">Warning: Audio exceeded pixel capacity (${cachedOpticalRecord.capacitySec.toFixed(1)}s). Increase Growth Ticks in Physics tab.</div>`
+      : cachedOpticalRecord
+        ? `<div class="mono-note" style="color:var(--ok-green);">100% of voice fits cleanly inside the snowflake PNG (0% truncated).</div>`
+        : '';
     body.innerHTML = `
       <div class="card">
         <div class="section-label">Optical Ice Record (.PNG) — Playable Keepsake</div>
-        <div class="mono-note">${recInfo}</div>
+        <div class="mono-note">${esc(recInfo)}</div>
+        ${truncWarn}
         <div class="mono-note" style="color:var(--amber-gold);">Lossless PNG only — do not recompress as JPEG.</div>
         <div class="btn-row">
-          <button class="btn primary" id="btn-png" ${!latestSnapshot ? 'disabled' : ''}>⬇ Download Optical Ice Record (.PNG)</button>
+          <button class="btn primary" id="btn-png" ${!done ? 'disabled' : ''}>⬇ Download Optical Ice Record (.PNG)</button>
         </div>
       </div>
       <div class="card">
         <div class="section-label">3D Print & Laser-Cut Ornaments</div>
         <div class="btn-row">
-          <button class="btn" id="btn-stl" ${!latestSnapshot ? 'disabled' : ''}>⬇ Watertight .STL</button>
-          <button class="btn" id="btn-svg" ${!latestSnapshot ? 'disabled' : ''}>⬇ Laser .SVG</button>
+          <button class="btn" id="btn-stl" ${!done ? 'disabled' : ''}>⬇ Watertight .STL</button>
+          <button class="btn" id="btn-svg" ${!done ? 'disabled' : ''}>⬇ Laser .SVG</button>
         </div>
       </div>
       <div class="card">
         <div class="section-label">Share Optical Ice Record via S3</div>
         <div class="mono-note">Uploads <strong>crystal.png</strong> to S3 (zero audio files stored). Anyone opening the link decodes the voice straight from the PNG pixels.</div>
         <div class="btn-row">
-          <button class="btn amber" id="btn-share" ${!latestSnapshot ? 'disabled' : ''}>↗ Publish crystal.png Link</button>
+          <button class="btn amber" id="btn-share" ${!done ? 'disabled' : ''}>↗ Publish crystal.png Link</button>
         </div>
         ${
           shareUrl
             ? `<div class="share-link-box" style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                <a href="${shareUrl}" target="_blank" style="color:var(--ice-cyan);text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${shareUrl}</a>
+                <a href="${esc(shareUrl)}" target="_blank" rel="noopener" style="color:var(--ice-cyan);text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(shareUrl)}</a>
                 <button class="btn" id="btn-copy-share" style="padding:4px 8px;flex-shrink:0;">Copy</button>
               </div>`
             : ''
@@ -732,23 +812,30 @@ function renderRail() {
       const rec = await ensureOpticalRecord();
       if (!rec) return;
       downloadBlob(rec.pngBlob, 'image/png', `cryonote-record-${rec.hash}.png`);
+      showToast('Downloaded lossless Optical Ice Record PNG.');
     };
     document.getElementById('btn-stl')!.onclick = () => {
       if (!latestSnapshot) return;
       const stl = exportWatertightSTL(latestSnapshot, 2);
       downloadBlob(stl as unknown as BlobPart, 'application/octet-stream', `cryonote-${latestSnapshot.metrics.crystalHash}.stl`);
+      showToast('Downloaded watertight 3D-printable .STL.');
     };
     document.getElementById('btn-svg')!.onclick = () => {
       if (!latestSnapshot) return;
       const svg = exportLaserSVG(latestSnapshot, 2);
       downloadBlob(svg, 'image/svg+xml', `cryonote-${latestSnapshot.metrics.crystalHash}.svg`);
+      showToast('Downloaded laser-cut .SVG.');
     };
     document.getElementById('btn-share')!.onclick = async () => {
       if (!latestSnapshot) return;
       try {
         const rec = await ensureOpticalRecord();
+        if (!rec) {
+          showToast('Voice audio not ready yet — cannot publish crystal.png.', true);
+          return;
+        }
         const svg = exportLaserSVG(latestSnapshot, 2);
-        const png_b64 = rec ? await blobToBase64(rec.pngBlob) : undefined;
+        const png_b64 = await blobToBase64(rec.pngBlob);
         const res = await shareCrystal({
           title: activeProfile.title,
           crystal_hash: latestSnapshot.metrics.crystalHash,
@@ -765,10 +852,11 @@ function renderRail() {
           png_b64,
         });
         shareUrl = `${window.location.origin}/#crystal=${res.crystal_id}`;
+        showToast('Published crystal.png to S3 & DynamoDB.');
         refreshGallery();
         renderRail();
       } catch (err) {
-        alert(err instanceof Error ? err.message : 'Share failed');
+        showToast(err instanceof Error ? err.message : 'Share failed', true);
       }
     };
     document.getElementById('btn-copy-share')?.addEventListener('click', () => {
@@ -788,7 +876,11 @@ document.querySelectorAll<HTMLButtonElement>('.rail-tab').forEach((tab) => {
   tab.onclick = () => {
     activeTab = tab.dataset.tab as typeof activeTab;
     document.querySelectorAll('.rail-tab').forEach((t) => t.classList.toggle('active', t === tab));
-    if (activeTab === 'export') ensureOpticalRecord().then(() => renderRail());
+    if (activeTab === 'export') {
+      ensureOpticalRecord().then(() => {
+        if (activeTab === 'export') renderRail();
+      });
+    }
     renderRail();
   };
 });
@@ -822,7 +914,7 @@ function toggleViewMode() {
   }
 }
 
-// Offline Drag-and-Drop Optical Ice Record PNG support on the stage
+// Offline Drag-and-Drop Optical Ice Record PNG or audio file support on the stage
 const dropzone = document.getElementById('stage-dropzone')!;
 dropzone.addEventListener('dragover', (e) => {
   e.preventDefault();
@@ -830,8 +922,13 @@ dropzone.addEventListener('dragover', (e) => {
 dropzone.addEventListener('drop', (e) => {
   e.preventDefault();
   const file = e.dataTransfer?.files?.[0];
-  if (file && file.type === 'image/png') {
-    loadOpticalPNGFile(file, file.name);
+  if (!file) return;
+  if (file.type === 'image/png') {
+    loadOpticalPNGFile(file, file.name, true);
+  } else if (file.type.startsWith('audio/')) {
+    handleAudioFile(file);
+  } else {
+    showToast('Drop a lossless .PNG Optical Ice Record or an audio file (.wav/.mp3).', true);
   }
 });
 

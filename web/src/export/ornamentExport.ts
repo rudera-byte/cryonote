@@ -22,17 +22,20 @@ export function dilateMask(mask: Uint8Array, N: number, radius = 2): Uint8Array 
   return out;
 }
 
-/** Add a top hanging eyelet loop above the top-most crystal cell for ornament hanging. */
+/** Add a top hanging eyelet loop attached directly to the topmost crystal cell. */
 export function addEyelet(solid: Uint8Array, N: number): { solid: Uint8Array; minR: number; maxR: number; minC: number; maxC: number } {
   const out = new Uint8Array(solid);
-  const midC = (N / 2) | 0;
   let topR = N - 1;
+  let topC = (N / 2) | 0;
   let minR = N, maxR = 0, minC = N, maxC = 0;
 
   for (let r = 0; r < N; r++) {
     for (let c = 0; c < N; c++) {
       if (out[r * N + c]) {
-        if (r < topR) topR = r;
+        if (r < topR) {
+          topR = r;
+          topC = c;
+        }
         if (r < minR) minR = r;
         if (r > maxR) maxR = r;
         if (c < minC) minC = c;
@@ -45,8 +48,8 @@ export function addEyelet(solid: Uint8Array, N: number): { solid: Uint8Array; mi
   const outerRad = 6;
   const innerRad = 2.6;
   for (let r = Math.max(1, eyeR - outerRad); r <= Math.min(N - 2, eyeR + outerRad); r++) {
-    for (let c = Math.max(1, midC - outerRad); c <= Math.min(N - 2, midC + outerRad); c++) {
-      const dist = Math.hypot(r - eyeR, c - midC);
+    for (let c = Math.max(1, topC - outerRad); c <= Math.min(N - 2, topC + outerRad); c++) {
+      const dist = Math.hypot(r - eyeR, c - topC);
       if (dist <= outerRad && dist >= innerRad) {
         out[r * N + c] = 1;
         if (r < minR) minR = r;
@@ -124,7 +127,7 @@ export function exportWatertightSTL(snap: CrystalGridSnapshot, wallClampRadius =
       pushTri(x0, y1, zTop, x1, y1, zTop, x1, y0, zTop);
       pushTri(x0, y1, zTop, x1, y0, zTop, x0, y0, zTop);
 
-      // Perimeter / step walls against 4-neighbors
+      // Perimeter / step walls against 4-neighbors (strict outward CCW winding)
       const checkWall = (nr: number, nc: number, wx0: number, wy0: number, wx1: number, wy1: number) => {
         const nSolid = nr >= 0 && nr < N && nc >= 0 && nc < N && solid[nr * N + nc] === 1;
         const zLow = nSolid ? heightAt(nr * N + nc) : 0;
@@ -134,10 +137,10 @@ export function exportWatertightSTL(snap: CrystalGridSnapshot, wallClampRadius =
         }
       };
 
-      checkWall(r - 1, c, x0, y0, x1, y0); // North (+Y)
-      checkWall(r + 1, c, x1, y1, x0, y1); // South (-Y)
-      checkWall(r, c - 1, x0, y1, x0, y0); // West (-X)
-      checkWall(r, c + 1, x1, y0, x1, y1); // East (+X)
+      checkWall(r - 1, c, x1, y0, x0, y0); // North (+Y)
+      checkWall(r + 1, c, x0, y1, x1, y1); // South (-Y)
+      checkWall(r, c - 1, x0, y0, x0, y1); // West (-X)
+      checkWall(r, c + 1, x1, y1, x1, y0); // East (+X)
     }
   }
 
@@ -202,7 +205,7 @@ export function exportLaserSVG(snap: CrystalGridSnapshot, wallClampRadius = 2): 
       const code = (tl << 3) | (tr << 2) | (br << 1) | bl;
       if (code === 0 || code === 15) continue;
 
-      const x = c - minC + pad;
+      const x = c - minC + pad + ((r & 1) ? 0.5 : 0);
       const y = (r - minR + pad) * 0.8660254;
       const dy = 0.8660254;
       const top = `${(x + 0.5).toFixed(2)},${y.toFixed(2)}`;
@@ -228,7 +231,6 @@ export function exportLaserSVG(snap: CrystalGridSnapshot, wallClampRadius = 2): 
     `<?xml version="1.0" encoding="UTF-8"?>`,
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w.toFixed(2)} ${h.toFixed(2)}" width="80mm" height="${((80 * h) / w).toFixed(2)}mm">`,
     `  <!-- CryoNote Laser-Cut Ornament | Hash: ${snap.metrics.crystalHash} | Class: ${snap.metrics.morphologyClass} -->`,
-    `  <rect width="100%" height="100%" fill="#080b0f"/>`,
     `  <path d="${segments.join('')}" fill="none" stroke="#7ce8ff" stroke-width="0.35" stroke-linecap="round"/>`,
     `</svg>`,
   ].join('\n');

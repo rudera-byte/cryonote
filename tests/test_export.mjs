@@ -157,6 +157,7 @@ function assertValidWatertightSTL(stl, label) {
   );
   assert.ok(triCount > 100, `${label}: Expected triCount > 100, got ${triCount}`);
 
+  let signedVol6 = 0;
   for (let i = 0; i < triCount; i++) {
     const off = 84 + i * 50;
     const nx = view.getFloat32(off, true);
@@ -174,6 +175,20 @@ function assertValidWatertightSTL(stl, label) {
       `${label}: Triangle ${i} normal length is ${nLen}, expected ~1.0`,
     );
 
+    const ax = view.getFloat32(off + 12, true);
+    const ay = view.getFloat32(off + 16, true);
+    const az = view.getFloat32(off + 20, true);
+    const bx = view.getFloat32(off + 24, true);
+    const by = view.getFloat32(off + 28, true);
+    const bz = view.getFloat32(off + 32, true);
+    const cx = view.getFloat32(off + 36, true);
+    const cy = view.getFloat32(off + 40, true);
+    const cz = view.getFloat32(off + 44, true);
+    signedVol6 +=
+      ax * (by * cz - bz * cy) +
+      ay * (bz * cx - bx * cz) +
+      az * (bx * cy - by * cx);
+
     for (let v = 0; v < 9; v++) {
       const coord = view.getFloat32(off + 12 + v * 4, true);
       assert.ok(
@@ -182,6 +197,7 @@ function assertValidWatertightSTL(stl, label) {
       );
     }
   }
+  assert.ok(signedVol6 > 0, `${label}: Expected positive outward signed volume, got ${signedVol6}`);
 
   return triCount;
 }
