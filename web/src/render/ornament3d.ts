@@ -73,8 +73,8 @@ void main() {
   float fresnel = pow(1.0 - ndv, 2.6);
   vec3 irid = mix(vec3(0.45, 0.88, 1.0), vec3(0.84, 0.76, 1.0), smoothstep(0.0, 1.0, abs(N.x) * 0.8 + 0.2));
 
-  // Depth tinting along crystal thickness
-  float thickTint = clamp(vLocalPos.z / 0.18, 0.0, 1.0);
+  // Depth tinting along crystal thickness (symmetric front & back)
+  float thickTint = clamp(abs(vLocalPos.z) / 0.18, 0.0, 1.0);
   vec3 bodyCol = mix(vCol * 0.68, vCol * 1.12, thickTint);
 
   vec3 color =
@@ -274,24 +274,6 @@ export class Ornament3DViewer {
       );
     };
 
-    // Bottom face (run-merged)
-    for (let r = minR; r <= maxR; r += step) {
-      let c = minC;
-      while (c <= maxC) {
-        if (!solid[r * N + c]) { c += step; continue; }
-        const c0 = c;
-        while (c <= maxC && solid[r * N + c]) c += step;
-        const c1 = c - step;
-        const x0 = (c0 - midC) * scale;
-        const x1 = (c1 + step - midC) * scale;
-        const y0 = (midR - r) * scale * 0.8660254;
-        const y1 = (midR - (r + step)) * scale * 0.8660254;
-        const bt = birthAt(r * N + c0);
-        pushTri(x0, y1, 0, x1, y0, 0, x1, y1, 0, 0, 0, -1, 0.28, 0.56, 0.78, bt);
-        pushTri(x0, y1, 0, x0, y0, 0, x1, y0, 0, 0, 0, -1, 0.28, 0.56, 0.78, bt);
-      }
-    }
-
     for (let r = minR; r <= maxR; r += step) {
       for (let c = minC; c <= maxC; c += step) {
         const idx = r * N + c;
@@ -331,15 +313,30 @@ export class Ornament3DViewer {
         const cg = (isB ? 0.72 : isCore ? 0.93 : 0.74) * ao;
         const cb = (isB ? 0.36 : isCore ? 1.0 : 0.94) * ao;
 
+        // Front sculpted face (+z)
         pushTri(x0, y1, zTop, x1, y1, zTop, x1, y0, zTop, nx, ny, nz, cr, cg, cb, bt);
         pushTri(x0, y1, zTop, x1, y0, zTop, x0, y0, zTop, nx, ny, nz, cr, cg, cb, bt);
 
+        // Back sculpted face (-z, exact mirror with reversed winding & flipped Z normal)
+        pushTri(x0, y1, -zTop, x1, y0, -zTop, x1, y1, -zTop, nx, ny, -nz, cr, cg, cb, bt);
+        pushTri(x0, y1, -zTop, x0, y0, -zTop, x1, y0, -zTop, nx, ny, -nz, cr, cg, cb, bt);
+
         const wall = (nr: number, nc: number, wx0: number, wy0: number, wx1: number, wy1: number, wnx: number, wny: number) => {
           const nSolid = nr >= 0 && nr < N && nc >= 0 && nc < N && solid[nr * N + nc] === 1;
-          const zLow = nSolid ? heightAt(nr, nc) : 0;
-          if (zTop > zLow + 1e-4) {
-            pushTri(wx0, wy0, zLow, wx1, wy1, zLow, wx1, wy1, zTop, wnx, wny, 0, cr * 0.78, cg * 0.80, cb * 0.88, bt);
-            pushTri(wx0, wy0, zLow, wx1, wy1, zTop, wx0, wy0, zTop, wnx, wny, 0, cr * 0.78, cg * 0.80, cb * 0.88, bt);
+          if (!nSolid) {
+            // Outer rim spans full symmetric thickness [-zTop, +zTop]
+            pushTri(wx0, wy0, -zTop, wx1, wy1, -zTop, wx1, wy1, zTop, wnx, wny, 0, cr * 0.78, cg * 0.80, cb * 0.88, bt);
+            pushTri(wx0, wy0, -zTop, wx1, wy1, zTop, wx0, wy0, zTop, wnx, wny, 0, cr * 0.78, cg * 0.80, cb * 0.88, bt);
+          } else {
+            const zLow = heightAt(nr, nc);
+            if (zTop > zLow + 1e-4) {
+              // Front step wall (+zLow -> +zTop)
+              pushTri(wx0, wy0, zLow, wx1, wy1, zLow, wx1, wy1, zTop, wnx, wny, 0, cr * 0.78, cg * 0.80, cb * 0.88, bt);
+              pushTri(wx0, wy0, zLow, wx1, wy1, zTop, wx0, wy0, zTop, wnx, wny, 0, cr * 0.78, cg * 0.80, cb * 0.88, bt);
+              // Back step wall (-zTop -> -zLow)
+              pushTri(wx0, wy0, -zTop, wx1, wy1, -zTop, wx1, wy1, -zLow, wnx, wny, 0, cr * 0.78, cg * 0.80, cb * 0.88, bt);
+              pushTri(wx0, wy0, -zTop, wx1, wy1, -zLow, wx0, wy0, -zLow, wnx, wny, 0, cr * 0.78, cg * 0.80, cb * 0.88, bt);
+            }
           }
         };
         wall(r - step, c, x1, y0, x0, y0, 0, 1);
