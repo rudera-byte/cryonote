@@ -53,7 +53,7 @@ export function getBuiltinPresets(): VoiceProfile[] {
       title: 'Apollo 11 × Apollo 8 (Two-Voice Duet)',
       subtitle: 'Neil Armstrong (Core) + Frank Borman (Halo) · 12.3s',
       dualVoice: true,
-      splitRatio: 0.44,
+      splitRatio: 0.43,
       durationSec: 12.3,
       audioPath: '/voices/apollo_duet.wav',
       frames: makeFallbackFrames([0.16, 0.34, 0.62, 0.84]),

@@ -15,209 +15,169 @@ a single snowflake, playable forever, even
 offline? Meet CryoNote.
 
 5
-00:00:11,340 --> 00:00:13,515
-Watch Apollo 8's 1968 Christmas
+00:00:11,340 --> 00:00:14,806
+Watch Apollo 8's 1968 Christmas Eve greeting bloom
 
 6
-00:00:13,515 --> 00:00:15,760
-Eve greeting bloom straight into
+00:00:14,806 --> 00:00:18,410
+straight into sculpted, double-sided 3D ice. No fake
 
 7
-00:00:15,760 --> 00:00:18,075
-sculpted, double-sided 3D ice. No
+00:00:18,410 --> 00:00:22,084
+noise. Rotate it, press Play, and listen right out of
 
 8
-00:00:18,075 --> 00:00:20,460
-fake noise. Rotate it, press Play,
+00:00:22,084 --> 00:00:22,916
+the crystal.
 
 9
-00:00:20,460 --> 00:00:22,355
-and listen right out of the
-
-10
-00:00:22,355 --> 00:00:22,916
-crystal.
-
-11
 00:00:28,190 --> 00:00:30,906
 Under the hood sits a real Gravner-Griffeath
 
-12
+10
 00:00:30,906 --> 00:00:33,560
 vapor-diffusion PDE on a hexagonal lattice.
 
-13
+11
 00:00:33,560 --> 00:00:35,905
 Loudness drives supersaturation, sharp
 
-14
+12
 00:00:35,905 --> 00:00:38,867
 consonants carve spikes, and breath noise breaks
 
-15
+13
 00:00:38,867 --> 00:00:41,028
 six-fold symmetry so every voice is
 
-16
+14
 00:00:41,028 --> 00:00:41,830
 unrepeatable.
 
+15
+00:00:42,000 --> 00:00:45,234
+Now blend two legends into one ornament. Neil
+
+16
+00:00:45,234 --> 00:00:48,756
+Armstrong grows the inner cyan core. Frank Borman
+
 17
-00:00:42,000 --> 00:00:44,190
-Now blend two legends into one
+00:00:48,756 --> 00:00:51,344
+blooms the outer amber halo. Listen.
 
 18
-00:00:44,190 --> 00:00:46,672
-ornament. Neil Armstrong grows the
-
-19
-00:00:46,672 --> 00:00:48,789
-inner cyan core. Frank Borman
-
-20
-00:00:48,789 --> 00:00:50,833
-blooms the outer amber halo.
-
-21
-00:00:50,833 --> 00:00:51,344
-Listen.
-
-22
-00:00:57,810 --> 00:01:01,675
+00:01:03,010 --> 00:01:06,875
 Here is the breakthrough. CryoNote does not hide
 
-23
-00:01:01,675 --> 00:01:05,138
+19
+00:01:06,875 --> 00:01:10,338
 an MP3 behind a thumbnail. It encodes 8 kHz
 
-24
-00:01:05,138 --> 00:01:08,601
+20
+00:01:10,338 --> 00:01:13,801
 mu-law audio straight into the blue and red
 
-25
-00:01:08,601 --> 00:01:12,467
+21
+00:01:13,801 --> 00:01:17,667
 channels of 152,000 lossless ice pixels. 28.3 dB
 
-26
-00:01:12,467 --> 00:01:16,010
+22
+00:01:17,667 --> 00:01:21,210
 SNR, zero truncation, 100% playable offline.
 
+23
+00:01:21,380 --> 00:01:24,887
+Switch to 2D Glass to inspect every dendritic rib,
+
+24
+00:01:24,887 --> 00:01:27,974
+verify zero truncation, and publish a single
+
+25
+00:01:27,974 --> 00:01:31,551
+crystal.png link to S3. Check the network tab: zero
+
+26
+00:01:31,551 --> 00:01:32,884
+audio files stored.
+
 27
-00:01:16,180 --> 00:01:18,235
-Switch to 2D Glass to inspect
-
-28
-00:01:18,235 --> 00:01:20,503
-every dendritic rib, verify zero
-
-29
-00:01:20,503 --> 00:01:22,770
-truncation, and publish a single
-
-30
-00:01:22,770 --> 00:01:25,109
-crystal.png link to S3. Check the
-
-31
-00:01:25,109 --> 00:01:27,164
-network tab: zero audio files
-
-32
-00:01:27,164 --> 00:01:27,660
-stored.
-
-33
-00:01:27,930 --> 00:01:31,420
+00:01:33,150 --> 00:01:36,640
 The cloud pipeline is real serverless AWS. API
 
-34
-00:01:31,420 --> 00:01:34,986
+28
+00:01:36,640 --> 00:01:40,206
 Gateway triggers Step Functions Distributed Map
 
-35
-00:01:34,986 --> 00:01:38,629
+29
+00:01:40,206 --> 00:01:43,849
 across 8 parallel C++17 Lambda workers, grounded
 
-36
-00:01:38,629 --> 00:01:42,119
+30
+00:01:43,849 --> 00:01:47,339
 in live Open-Meteo winter soundings, DynamoDB,
 
-37
-00:01:42,119 --> 00:01:42,650
+31
+00:01:47,339 --> 00:01:47,870
 and S3.
 
-38
-00:01:42,820 --> 00:01:44,534
-Click Match Against Live Skies.
+32
+00:01:48,040 --> 00:01:50,987
+Click Match Against Live Skies. Eight parallel workers
 
-39
-00:01:44,534 --> 00:01:46,192
-Eight parallel workers race in
+33
+00:01:50,987 --> 00:01:53,717
+race in under two seconds to find the exact winter
 
-40
-00:01:46,192 --> 00:01:47,795
-under two seconds to find the
+34
+00:01:53,717 --> 00:01:56,664
+cloud deck where your voice would have fallen as snow.
 
-41
-00:01:47,795 --> 00:01:49,675
-exact winter cloud deck where your
-
-42
-00:01:49,675 --> 00:01:51,444
-voice would have fallen as snow.
-
-43
-00:01:51,710 --> 00:01:55,190
+35
+00:01:56,930 --> 00:02:00,410
 Every metric is backed by live AWS logs and
 
-44
-00:01:55,190 --> 00:01:58,831
+36
+00:02:00,410 --> 00:02:04,051
 automated tests. Zero-noise six-fold symmetry
 
-45
-00:01:58,831 --> 00:02:02,634
+37
+00:02:04,051 --> 00:02:07,854
 proof, watertight STL winding checks, and 28.32
 
-46
-00:02:02,634 --> 00:02:05,062
+38
+00:02:07,854 --> 00:02:10,282
 dB Optical Ice round-trip SNR.
 
-47
-00:02:05,330 --> 00:02:07,103
-Open the Physics lab to inspect
+39
+00:02:10,550 --> 00:02:13,093
+Open the Physics lab to inspect branching and
 
-48
-00:02:07,103 --> 00:02:09,047
-branching and symmetry, morph live
+40
+00:02:13,093 --> 00:02:16,032
+symmetry, morph live from a sectored plate to a fern
 
-49
-00:02:09,047 --> 00:02:10,820
-from a sectored plate to a fern
+41
+00:02:16,032 --> 00:02:18,971
+dendrite, and export watertight STL or laser-cut SVG
 
-50
-00:02:10,820 --> 00:02:12,593
-dendrite, and export watertight
+42
+00:02:18,971 --> 00:02:20,158
+files ready to print.
 
-51
-00:02:12,593 --> 00:02:14,423
-STL or laser-cut SVG files ready
-
-52
-00:02:14,423 --> 00:02:14,938
-to print.
-
-53
-00:02:15,210 --> 00:02:18,557
+43
+00:02:20,430 --> 00:02:23,777
 CryoNote. Physics you can hold. Memories etched
 
-54
-00:02:18,557 --> 00:02:21,762
+44
+00:02:23,777 --> 00:02:26,982
 in pixels. Try the live AWS app, drop in your
 
-55
-00:02:21,762 --> 00:02:24,824
+45
+00:02:26,982 --> 00:02:30,044
 own voice, and freeze a keepsake that plays
 
-56
-00:02:24,824 --> 00:02:25,394
+46
+00:02:30,044 --> 00:02:30,614
 forever.

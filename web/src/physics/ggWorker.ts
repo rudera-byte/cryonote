@@ -188,6 +188,15 @@ self.onmessage = (ev: MessageEvent<WorkerRequest>) => {
       }
     }
 
+    if (dualVoice) {
+      const splitByte = Math.max(1, Math.min(254, Math.round(splitRatio * 255)));
+      for (let i = 0; i < total; i++) {
+        if (maskCopy[i]) {
+          originCopy[i] = birthCopy[i] >= splitByte ? 2 : 1;
+        }
+      }
+    }
+
     (self as unknown as Worker).postMessage(
       {
         type: 'frame',

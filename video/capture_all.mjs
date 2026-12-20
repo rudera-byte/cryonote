@@ -194,22 +194,22 @@ try {
     });
   }
 
-  // Scene 04: LIVE 3D DUAL-VOICE DUET — Apollo 11 x Apollo 8 (cyan core + amber halo) + scan ring
+  // Scene 04: LIVE 3D DUAL-VOICE DUET — Apollo 11 x Apollo 8 (cyan core + amber halo) + 1:1 synced scan ring
   if (want('s04')) {
-    const totalFrames = Math.round(dur(4, 7.0) * FPS);
-    await recordDeterministic(browser, LIVE_URL, 's04.mp4', dur(4, 7.0), async (page, cap) => {
+    const voFrames = Math.round(((meta['04']?.duration ?? 9.26) + 0.25) * FPS);
+    const duetFrames = Math.round(12.0 * FPS);
+    await recordDeterministic(browser, LIVE_URL, 's04.mp4', dur(4, 12.2), async (page, cap) => {
       await page.waitForFunction(() => document.getElementById('specimen-class')?.textContent !== 'Nucleating…', null, { polling: 100, timeout: 15000 });
       await page.click('[data-preset="preset-dual-city"]');
       await page.waitForFunction(() => document.getElementById('specimen-title')?.textContent?.includes('Apollo 11'), null, { polling: 100, timeout: 10000 });
       await page.waitForTimeout(600);
       const bloomFrames = 84;
       await cap(bloomFrames);
-      const orbitFrames = 120;
+      const orbitFrames = Math.max(30, voFrames - bloomFrames);
       await cap(orbitFrames);
       await page.click('#btn-laser');
       await page.waitForFunction(() => document.getElementById('laser-state')?.textContent === 'DECODING PIXELS', null, { polling: 100, timeout: 12000 }).catch(() => {});
-      const remain = Math.max(60, totalFrames - bloomFrames - orbitFrames);
-      await cap(remain);
+      await cap(duetFrames);
     });
   }
 

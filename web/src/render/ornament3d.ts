@@ -89,12 +89,10 @@ void main() {
     color += vec3(0.82, 0.97, 1.0) * front * 0.95;
   }
 
-  // Audio-reactive radial scan ring when playing Voice From Ice in 3D Orbit
+  // Audio-reactive scan wave locked 1:1 to normalized crystal birth time (vBirth)
   if (uPlayProgress >= 0.0) {
-    float r = length(vLocalPos.xy);
-    float ringPos = uPlayProgress * 1.08;
-    float ring = smoothstep(0.095, 0.0, abs(r - ringPos));
-    float innerWash = smoothstep(ringPos + 0.02, ringPos - 0.18, r) * 0.14;
+    float ring = smoothstep(0.065, 0.0, abs(vBirth - uPlayProgress));
+    float innerWash = smoothstep(uPlayProgress + 0.02, uPlayProgress - 0.16, vBirth) * 0.14;
     color += vec3(0.98, 0.78, 0.46) * ring * 0.95 + vec3(0.48, 0.90, 1.0) * innerWash;
   }
 

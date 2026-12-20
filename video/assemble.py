@@ -132,7 +132,7 @@ ScaledBorderAndShadow: yes
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Slide,Noto Sans,28,&H00F4F8FC,&H000000FF,&H00000000,&H9605080D,0,0,0,0,100,100,0,0,4,0,0,2,120,120,38,1
-Style: WebRight,Noto Sans,24,&H00F4F8FC,&H000000FF,&H00000000,&HB805080D,0,0,0,0,100,100,0,0,4,0,0,3,1495,28,24,1
+Style: WebFooter,Noto Sans,20,&H00EEF4FA,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,400,750,7,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -142,7 +142,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
 def main():
     meta = json.loads((VO / "durations.json").read_text())
-    tails = {1: 0.5, 2: 5.6, 3: 0.5, 4: 6.8, 5: 0.5, 6: 0.6, 7: 0.5, 8: 0.6, 9: 0.6, 10: 0.6, 11: 1.2}
+    tails = {1: 0.5, 2: 5.6, 3: 0.5, 4: 12.0, 5: 0.5, 6: 0.6, 7: 0.5, 8: 0.6, 9: 0.6, 10: 0.6, 11: 1.2}
     web_scenes = {2, 4, 6, 8, 10}
     clips = []
     srt_lines = []
@@ -182,7 +182,7 @@ def main():
                 "-i", str(src_mp4), "-i", str(vo_mp3), "-i", str(extra),
                 "-filter_complex",
                 f"[1:a]adelay=150|150,apad=whole_dur={secs}[n];"
-                f"[2:a]atrim=1.0:7.6,asetpts=PTS-STARTPTS,volume=1.35,adelay={delay_ms}|{delay_ms},apad=whole_dur={secs}[e];"
+                f"[2:a]atrim=0.0:11.8,asetpts=PTS-STARTPTS,volume=1.35,adelay={delay_ms}|{delay_ms},apad=whole_dur={secs}[e];"
                 f"[n][e]amix=inputs=2:normalize=0[a]",
                 "-map", "0:v", "-map", "[a]", "-t", str(secs),
                 "-vf", f"scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=#070b11,fps={FPS},tpad=stop_mode=clone:stop_duration=30,format=yuv420p",
@@ -205,8 +205,8 @@ def main():
         start_s = cursor + 0.12
         end_s = cursor + vo_dur + 0.2
         is_web = n in web_scenes
-        style = "WebRight" if is_web else "Slide"
-        max_ch = 34 if is_web else 48
+        style = "WebFooter" if is_web else "Slide"
+        max_ch = 54 if is_web else 48
         for c_start, c_end, c_text in split_caption_cues(meta[key]["caption"], start_s, end_s, max_chars=max_ch):
             srt_lines.append(f"{srt_idx}\n{fmt_srt(c_start)} --> {fmt_srt(c_end)}\n{c_text}\n")
             ass_text = c_text.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
