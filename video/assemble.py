@@ -208,6 +208,22 @@ def main():
     bed = BUILD / "apple_pulse_bed.wav"
     make_apple_pulse_bed(total + 1.0, bed)
 
+    # Write compact SRT captions BEFORE final mux so we can burn in small, crisp cinema subtitles
+    captions_dir = ROOT / "captions"
+    captions_dir.mkdir(exist_ok=True)
+    srt_out = captions_dir / "cryonote_demo.srt"
+    srt_out.write_text("\n".join(srt_lines), encoding="utf-8")
+    legacy_srt = ROOT / "cryonote_demo.srt"
+    if legacy_srt.exists():
+        legacy_srt.unlink()
+
+    srt_esc = str(srt_out).replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
+    sub_filter = (
+        f"subtitles='{srt_esc}':force_style="
+        "'FontName=Noto Sans,FontSize=9,PrimaryColour=&H00F4F8FC,"
+        "BackColour=&HB005080D,BorderStyle=4,Outline=0,Shadow=0,MarginV=8,Alignment=2'"
+    )
+
     out_final = ROOT / "cryonote_demo.mp4"
     run([
         "-i", str(cat), "-i", str(bed),
@@ -216,20 +232,13 @@ def main():
         f"[0:a]asplit=2[v1][v2];"
         f"[m][v2]sidechaincompress=threshold=0.015:ratio=6:attack=45:release=900:makeup=1[md];"
         f"[v1][md]amix=inputs=2:weights=1 0.55:normalize=0,alimiter=limit=0.95[a];"
-        f"[0:v]fade=t=in:d=0.5,fade=t=out:st={max(0, total-0.9)}:d=0.9[v]",
+        f"[0:v]{sub_filter},fade=t=in:d=0.5,fade=t=out:st={max(0, total-0.9)}:d=0.9[v]",
         "-map", "[v]", "-map", "[a]",
         "-shortest", "-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
         "-movflags", "+faststart", str(out_final),
     ])
 
-    captions_dir = ROOT / "captions"
-    captions_dir.mkdir(exist_ok=True)
-    srt_out = captions_dir / "cryonote_demo.srt"
-    srt_out.write_text("\n".join(srt_lines), encoding="utf-8")
-    legacy_srt = ROOT / "cryonote_demo.srt"
-    if legacy_srt.exists():
-        legacy_srt.unlink()
     print(f"DONE: {out_final} ({dur(out_final):.2f}s) | captions: {srt_out} ({srt_idx - 1} cues)")
 
 
