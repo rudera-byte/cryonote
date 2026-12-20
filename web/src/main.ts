@@ -116,9 +116,9 @@ app.innerHTML = `
             </div>
           </div>
 
-          <button class="view-toggle" id="btn-view-mode" title="Toggle 2D Glass / 3D Orbit (Shortcut: 3)">
-            <span class="seg active" id="seg-2d">2D Glass</span>
-            <span class="seg" id="seg-3d">3D Orbit</span>
+          <button class="view-toggle" id="btn-view-mode" title="Toggle 3D Orbit / 2D Glass (Shortcut: 3)">
+            <span class="seg active" id="seg-3d">3D Orbit</span>
+            <span class="seg" id="seg-2d">2D Glass</span>
           </button>
         </div>
 
