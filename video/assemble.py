@@ -128,7 +128,7 @@ def main():
                 str(out_mp4),
             ])
         elif n == 6:
-            extra = VOICES_DIR / "apollo11_eagle_duet.wav"
+            extra = VOICES_DIR / "apollo_duet.wav"
             delay_ms = int((vo_dur + 0.4) * 1000)
             run([
                 "-i", str(src_webm), "-i", str(vo_mp3), "-i", str(extra),

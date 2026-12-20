@@ -6,19 +6,30 @@ precision highp float;
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNorm;
 layout(location = 2) in vec3 aCol;
+layout(location = 3) in float aBirth;
 
 uniform mat4 uMvp;
 uniform mat3 uNormMat;
+uniform float uGrowthProgress;
 
 out vec3 vNorm;
 out vec3 vCol;
 out vec3 vPos;
+out vec3 vLocalPos;
+out float vBirth;
 
 void main() {
+  vec3 pos = aPos;
+  if (uGrowthProgress < 0.999) {
+    float rise = smoothstep(aBirth - 0.06, aBirth + 0.04, uGrowthProgress);
+    pos.z *= rise;
+  }
   vNorm = normalize(uNormMat * aNorm);
   vCol = aCol;
-  vPos = aPos;
-  gl_Position = uMvp * vec4(aPos, 1.0);
+  vPos = pos;
+  vLocalPos = aPos;
+  vBirth = aBirth;
+  gl_Position = uMvp * vec4(pos, 1.0);
 }`;
 
 const FS_SRC = `#version 300 es
@@ -26,22 +37,67 @@ precision highp float;
 in vec3 vNorm;
 in vec3 vCol;
 in vec3 vPos;
+in vec3 vLocalPos;
+in float vBirth;
+
+uniform float uGrowthProgress;
+uniform float uPlayProgress;
 
 out vec4 outColor;
 
 void main() {
+  if (uGrowthProgress < 0.999 && vBirth > uGrowthProgress + 0.01) discard;
+
   vec3 N = normalize(vNorm);
-  vec3 L1 = normalize(vec3(0.55, 0.72, 0.85));
-  vec3 L2 = normalize(vec3(-0.7, -0.4, 0.5));
   vec3 V = normalize(vec3(0.0, 0.0, 1.0));
 
-  float diff1 = max(dot(N, L1), 0.0);
-  float diff2 = max(dot(N, L2), 0.0) * 0.35;
-  vec3 H = normalize(L1 + V);
-  float spec = pow(max(dot(N, H), 0.0), 36.0) * 0.55;
-  float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.5) * 0.28;
+  // 3-point studio lighting: cool ice key, warm golden rim backlight, soft sky fill
+  vec3 L1 = normalize(vec3(0.55, 0.72, 0.85));
+  vec3 L2 = normalize(vec3(-0.78, -0.35, 0.42));
+  vec3 L3 = normalize(vec3(-0.25, 0.85, -0.45));
 
-  vec3 color = vCol * (0.28 + diff1 * 0.82 + diff2) + vec3(0.82, 0.96, 1.0) * (spec + fresnel);
+  float diffKey = max(dot(N, L1), 0.0);
+  float diffFill = max(dot(N, L2), 0.0) * 0.34;
+  float diffRim = max(dot(N, L3), 0.0) * 0.45;
+
+  // Dual-lobe specular: crisp diamond glint + broad satin sheen
+  vec3 H1 = normalize(L1 + V);
+  float specSharp = pow(max(dot(N, H1), 0.0), 96.0) * 0.95;
+  float specSoft = pow(max(dot(N, H1), 0.0), 18.0) * 0.30;
+
+  vec3 H2 = normalize(L2 + V);
+  float specWarm = pow(max(dot(N, H2), 0.0), 42.0) * 0.25;
+
+  // Iridescent ice-glass Fresnel edge glow
+  float ndv = max(dot(N, V), 0.0);
+  float fresnel = pow(1.0 - ndv, 2.6);
+  vec3 irid = mix(vec3(0.45, 0.88, 1.0), vec3(0.84, 0.76, 1.0), smoothstep(0.0, 1.0, abs(N.x) * 0.8 + 0.2));
+
+  // Depth tinting along crystal thickness
+  float thickTint = clamp(vLocalPos.z / 0.18, 0.0, 1.0);
+  vec3 bodyCol = mix(vCol * 0.68, vCol * 1.12, thickTint);
+
+  vec3 color =
+    bodyCol * (0.24 + diffKey * 0.80 + diffFill) +
+    vec3(1.0, 0.86, 0.64) * (diffRim * 0.42 + specWarm) +
+    vec3(0.90, 0.98, 1.0) * (specSharp + specSoft) +
+    irid * fresnel * 0.48;
+
+  // Crystallization front rim glow while blooming in 3D
+  if (uGrowthProgress < 0.999) {
+    float front = smoothstep(0.055, 0.0, abs(vBirth - uGrowthProgress));
+    color += vec3(0.82, 0.97, 1.0) * front * 0.95;
+  }
+
+  // Audio-reactive radial scan ring when playing Voice From Ice in 3D Orbit
+  if (uPlayProgress >= 0.0) {
+    float r = length(vLocalPos.xy);
+    float ringPos = uPlayProgress * 1.08;
+    float ring = smoothstep(0.095, 0.0, abs(r - ringPos));
+    float innerWash = smoothstep(ringPos + 0.02, ringPos - 0.18, r) * 0.14;
+    color += vec3(0.98, 0.78, 0.46) * ring * 0.95 + vec3(0.48, 0.90, 1.0) * innerWash;
+  }
+
   outColor = vec4(color, 1.0);
 }`;
 
@@ -79,13 +135,15 @@ export class Ornament3DViewer {
   private vertexCount = 0;
 
   private yaw = 0.35;
-  private pitch = -0.58;
+  private pitch = -0.52;
   private dragging = false;
   private lastX = 0;
   private lastY = 0;
   private autoSpin = true;
   private raf = 0;
   private active = false;
+  private growthProgress = 1.0;
+  private playProgress = -1.0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -165,6 +223,16 @@ export class Ornament3DViewer {
     }
   }
 
+  public setGrowthProgress(p: number) {
+    this.growthProgress = Math.max(0, Math.min(1, p));
+    if (this.active) this.draw();
+  }
+
+  public setPlaybackState(playing: boolean, progress: number) {
+    this.playProgress = playing ? Math.max(0, Math.min(1, progress)) : -1.0;
+    if (this.active) this.draw();
+  }
+
   public setSnapshot(snap: CrystalGridSnapshot, dualVoice: boolean) {
     const gl = this.gl;
     if (!gl || !this.vao || !this.vbo) return;
@@ -177,9 +245,18 @@ export class Ornament3DViewer {
     const scale = 1.9 / span;
     const midR = (minR + maxR) * 0.5;
     const midC = (minC + maxC) * 0.5;
-    const baseZ = 0.07;
+    const baseZ = 0.065;
 
-    const heightAt = (idx: number) => baseZ + Math.min(0.14, snap.heightfield[idx] * 0.06);
+    const heightAt = (r: number, c: number) => {
+      const rr = Math.max(0, Math.min(N - 1, r));
+      const cc = Math.max(0, Math.min(N - 1, c));
+      return baseZ + Math.min(0.15, snap.heightfield[rr * N + cc] * 0.068);
+    };
+
+    const birthAt = (idx: number) => {
+      if (!snap.birth || !snap.mask[idx]) return 0.92;
+      return Math.max(0.01, Math.min(1.0, snap.birth[idx] / 255));
+    };
 
     const verts: number[] = [];
     const pushTri = (
@@ -187,12 +264,13 @@ export class Ornament3DViewer {
       bx: number, by: number, bz: number,
       cx: number, cy: number, cz: number,
       nx: number, ny: number, nz: number,
-      cr: number, cg: number, cb: number
+      cr: number, cg: number, cb: number,
+      bT: number
     ) => {
       verts.push(
-        ax, ay, az, nx, ny, nz, cr, cg, cb,
-        bx, by, bz, nx, ny, nz, cr, cg, cb,
-        cx, cy, cz, nx, ny, nz, cr, cg, cb
+        ax, ay, az, nx, ny, nz, cr, cg, cb, bT,
+        bx, by, bz, nx, ny, nz, cr, cg, cb, bT,
+        cx, cy, cz, nx, ny, nz, cr, cg, cb, bT
       );
     };
 
@@ -208,8 +286,9 @@ export class Ornament3DViewer {
         const x1 = (c1 + step - midC) * scale;
         const y0 = (midR - r) * scale * 0.8660254;
         const y1 = (midR - (r + step)) * scale * 0.8660254;
-        pushTri(x0, y1, 0, x1, y0, 0, x1, y1, 0, 0, 0, -1, 0.35, 0.65, 0.82);
-        pushTri(x0, y1, 0, x0, y0, 0, x1, y0, 0, 0, 0, -1, 0.35, 0.65, 0.82);
+        const bt = birthAt(r * N + c0);
+        pushTri(x0, y1, 0, x1, y0, 0, x1, y1, 0, 0, 0, -1, 0.28, 0.56, 0.78, bt);
+        pushTri(x0, y1, 0, x0, y0, 0, x1, y0, 0, 0, 0, -1, 0.28, 0.56, 0.78, bt);
       }
     }
 
@@ -222,22 +301,45 @@ export class Ornament3DViewer {
         const x1 = (c + step - midC) * scale;
         const y0 = (midR - r) * scale * 0.8660254;
         const y1 = (midR - (r + step)) * scale * 0.8660254;
-        const zTop = heightAt(idx);
+        const zTop = heightAt(r, c);
+        const bt = birthAt(idx);
+
+        // Smooth top face normal from heightfield gradient so ridges shimmer like carved ice
+        const hL = heightAt(r, c - step);
+        const hR = heightAt(r, c + step);
+        const hU = heightAt(r - step, c);
+        const hD = heightAt(r + step, c);
+        let nx = (hL - hR) * 14.0;
+        let ny = (hD - hU) * 14.0;
+        let nz = 1.0;
+        const nLen = Math.hypot(nx, ny, nz) || 1.0;
+        nx /= nLen;
+        ny /= nLen;
+        nz /= nLen;
+
+        // Per-cell neighbor ambient occlusion for crisp facet contrast
+        let solidN = 0;
+        if (r >= step && solid[(r - step) * N + c]) solidN++;
+        if (r + step < N && solid[(r + step) * N + c]) solidN++;
+        if (c >= step && solid[r * N + (c - step)]) solidN++;
+        if (c + step < N && solid[r * N + (c + step)]) solidN++;
+        const ao = 0.78 + 0.22 * (solidN / 4);
+
         const isB = dualVoice && snap.origin[idx] === 2;
         const isCore = snap.mask[idx] === 1;
-        const cr = isB ? 0.96 : isCore ? 0.78 : 0.48;
-        const cg = isB ? 0.76 : isCore ? 0.94 : 0.76;
-        const cb = isB ? 0.48 : isCore ? 1.0 : 0.92;
+        const cr = (isB ? 0.98 : isCore ? 0.72 : 0.42) * ao;
+        const cg = (isB ? 0.72 : isCore ? 0.93 : 0.74) * ao;
+        const cb = (isB ? 0.36 : isCore ? 1.0 : 0.94) * ao;
 
-        pushTri(x0, y1, zTop, x1, y1, zTop, x1, y0, zTop, 0, 0, 1, cr, cg, cb);
-        pushTri(x0, y1, zTop, x1, y0, zTop, x0, y0, zTop, 0, 0, 1, cr, cg, cb);
+        pushTri(x0, y1, zTop, x1, y1, zTop, x1, y0, zTop, nx, ny, nz, cr, cg, cb, bt);
+        pushTri(x0, y1, zTop, x1, y0, zTop, x0, y0, zTop, nx, ny, nz, cr, cg, cb, bt);
 
-        const wall = (nr: number, nc: number, wx0: number, wy0: number, wx1: number, wy1: number, nx: number, ny: number) => {
+        const wall = (nr: number, nc: number, wx0: number, wy0: number, wx1: number, wy1: number, wnx: number, wny: number) => {
           const nSolid = nr >= 0 && nr < N && nc >= 0 && nc < N && solid[nr * N + nc] === 1;
-          const zLow = nSolid ? heightAt(nr * N + nc) : 0;
+          const zLow = nSolid ? heightAt(nr, nc) : 0;
           if (zTop > zLow + 1e-4) {
-            pushTri(wx0, wy0, zLow, wx1, wy1, zLow, wx1, wy1, zTop, nx, ny, 0, cr * 0.8, cg * 0.8, cb * 0.85);
-            pushTri(wx0, wy0, zLow, wx1, wy1, zTop, wx0, wy0, zTop, nx, ny, 0, cr * 0.8, cg * 0.8, cb * 0.85);
+            pushTri(wx0, wy0, zLow, wx1, wy1, zLow, wx1, wy1, zTop, wnx, wny, 0, cr * 0.78, cg * 0.80, cb * 0.88, bt);
+            pushTri(wx0, wy0, zLow, wx1, wy1, zTop, wx0, wy0, zTop, wnx, wny, 0, cr * 0.78, cg * 0.80, cb * 0.88, bt);
           }
         };
         wall(r - step, c, x1, y0, x0, y0, 0, 1);
@@ -248,18 +350,20 @@ export class Ornament3DViewer {
     }
 
     const data = new Float32Array(verts);
-    this.vertexCount = data.length / 9;
+    this.vertexCount = data.length / 10;
 
     gl.bindVertexArray(this.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
     gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-    const stride = 9 * 4;
+    const stride = 10 * 4;
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 3, gl.FLOAT, false, stride, 0);
     gl.enableVertexAttribArray(1);
     gl.vertexAttribPointer(1, 3, gl.FLOAT, false, stride, 3 * 4);
     gl.enableVertexAttribArray(2);
     gl.vertexAttribPointer(2, 3, gl.FLOAT, false, stride, 6 * 4);
+    gl.enableVertexAttribArray(3);
+    gl.vertexAttribPointer(3, 1, gl.FLOAT, false, stride, 9 * 4);
     gl.bindVertexArray(null);
   }
 
@@ -285,7 +389,7 @@ export class Ornament3DViewer {
         return;
       }
       if (this.autoSpin && !this.dragging) {
-        this.yaw += 0.008;
+        this.yaw += 0.007;
       }
       this.draw();
       this.raf = requestAnimationFrame(tick);
@@ -297,16 +401,17 @@ export class Ornament3DViewer {
     const gl = this.gl;
     if (!gl || !this.program || !this.vao || !this.vertexCount) return;
 
-    gl.clearColor(0.031, 0.043, 0.059, 0.0);
+    gl.clearColor(0.028, 0.043, 0.067, 0.0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
     const aspect = this.canvas.width / Math.max(1, this.canvas.height);
-    const proj = mat4Perspective(0.65, aspect, 0.1, 20.0);
+    const proj = mat4Perspective(0.62, aspect, 0.1, 20.0);
 
+    const wobble = this.autoSpin && !this.dragging ? Math.sin(performance.now() * 0.0007) * 0.06 : 0;
+    const pitch = this.pitch + wobble;
     const cy = Math.cos(this.yaw), sy = Math.sin(this.yaw);
-    const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
+    const cp = Math.cos(pitch), sp = Math.sin(pitch);
 
-    // Model = Rx(pitch) * Ry(yaw), translated by (0, 0, -3.1)
     const mv = new Float32Array([
       cy, sy * sp, -sy * cp, 0,
       0, cp, sp, 0,
@@ -323,6 +428,8 @@ export class Ornament3DViewer {
     gl.useProgram(this.program);
     gl.uniformMatrix4fv(gl.getUniformLocation(this.program, 'uMvp'), false, mvp);
     gl.uniformMatrix3fv(gl.getUniformLocation(this.program, 'uNormMat'), false, normMat);
+    gl.uniform1f(gl.getUniformLocation(this.program, 'uGrowthProgress'), this.growthProgress);
+    gl.uniform1f(gl.getUniformLocation(this.program, 'uPlayProgress'), this.playProgress);
 
     gl.bindVertexArray(this.vao);
     gl.drawArrays(gl.TRIANGLES, 0, this.vertexCount);

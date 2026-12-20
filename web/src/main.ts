@@ -97,7 +97,6 @@ app.innerHTML = `
       </div>
       <div class="header-badges">
         <span class="pill" id="backend-pill"><span class="dot"></span><span id="backend-label">Checking AWS...</span></span>
-        <span class="pill" id="hash-pill">HASH: --</span>
       </div>
     </header>
 
@@ -142,11 +141,9 @@ app.innerHTML = `
 
       <footer class="stage-footer">
         <div class="telemetry-strip">
-          <div class="telemetry-item"><span>Frozen Cells</span><strong id="tel-frozen">0</strong></div>
-          <div class="telemetry-item"><span>Branching</span><strong id="tel-branch">1.00</strong></div>
-          <div class="telemetry-item"><span>D₆ Symmetry</span><strong id="tel-sym">1.000</strong></div>
-          <div class="telemetry-item"><span>Radius</span><strong id="tel-rad">0%</strong></div>
-          <div class="telemetry-item"><span>Step</span><strong id="tel-step">0 / ${simParams.steps}</strong></div>
+          <div class="telemetry-item"><span>Ice Pixels</span><strong id="tel-frozen">0</strong></div>
+          <div class="telemetry-item"><span>Crystal Size</span><strong id="tel-rad">0%</strong></div>
+          <div class="telemetry-item"><span>Voice Fit</span><strong id="tel-fit">Ready</strong></div>
         </div>
         <div class="footer-hint">Space: Play · R: Regrow · 3: 3D Orbit · Drop .PNG anytime</div>
       </footer>
@@ -200,10 +197,11 @@ worker.onmessage = (ev: MessageEvent<{ type: string } & CrystalGridSnapshot>) =>
   }
 
   cancelGrowthAnim();
-  if (useGLStage) {
+  if (useGLStage || viewer3d.isSupported()) {
     // Worker ran the full PDE off-thread with zero mid-sim stalls.
-    // Animate the birth-time channel smoothly on the GPU at locked 60 FPS.
-    glStage.setSnapshot(snap, activeProfile.syllables, activeProfile.dualVoice, 0.0);
+    // Animate the birth-time channel smoothly on GPU in BOTH 2D Glass and 3D Orbit!
+    if (useGLStage) glStage.setSnapshot(snap, activeProfile.syllables, activeProfile.dualVoice, 0.0);
+    if (viewer3d.isSupported()) viewer3d.setGrowthProgress(0.0);
     updateTelemetry(snap);
     const m = snap.metrics;
     const t0 = performance.now();
@@ -211,15 +209,20 @@ worker.onmessage = (ev: MessageEvent<{ type: string } & CrystalGridSnapshot>) =>
     const tick = (now: number) => {
       const linear = Math.min(1, (now - t0) / durationMs);
       const eased = 1 - Math.pow(1 - linear, 1.25);
-      glStage.setGrowthProgress(eased);
-      (document.getElementById('tel-frozen')!).textContent = Math.round(m.frozenCount * eased).toLocaleString();
-      (document.getElementById('tel-rad')!).textContent = `${Math.round(m.radiusRatio * eased * 100)}%`;
-      (document.getElementById('tel-step')!).textContent = `${Math.round(m.step * eased)} / ${m.totalSteps}`;
+      if (useGLStage) glStage.setGrowthProgress(eased);
+      if (viewer3d.isSupported()) viewer3d.setGrowthProgress(eased);
+      const frozenEl = document.getElementById('tel-frozen');
+      const radEl = document.getElementById('tel-rad');
+      const stepEl = document.getElementById('tel-step');
+      if (frozenEl) frozenEl.textContent = Math.round(m.frozenCount * eased).toLocaleString();
+      if (radEl) radEl.textContent = `${Math.round(m.radiusRatio * eased * 100)}%`;
+      if (stepEl) stepEl.textContent = `${Math.round(m.step * eased)} / ${m.totalSteps}`;
       if (linear < 1) {
         growthRaf = requestAnimationFrame(tick);
       } else {
         growthRaf = 0;
-        glStage.setGrowthProgress(1.0);
+        if (useGLStage) glStage.setGrowthProgress(1.0);
+        if (viewer3d.isSupported()) viewer3d.setGrowthProgress(1.0);
         updateTelemetry(snap);
       }
     };
@@ -232,17 +235,29 @@ worker.onmessage = (ev: MessageEvent<{ type: string } & CrystalGridSnapshot>) =>
 
 function updateTelemetry(snap: CrystalGridSnapshot) {
   const m = snap.metrics;
-  (document.getElementById('tel-frozen')!).textContent = m.frozenCount.toLocaleString();
-  (document.getElementById('tel-branch')!).textContent = m.branchingIndex.toFixed(2);
-  (document.getElementById('tel-sym')!).textContent = m.symmetryScore.toFixed(3);
-  (document.getElementById('tel-rad')!).textContent = `${Math.round(m.radiusRatio * 100)}%`;
-  (document.getElementById('tel-step')!).textContent = `${m.step} / ${m.totalSteps}`;
+  const frozenEl = document.getElementById('tel-frozen');
+  const branchEl = document.getElementById('tel-branch');
+  const symEl = document.getElementById('tel-sym');
+  const radEl = document.getElementById('tel-rad');
+  const stepEl = document.getElementById('tel-step');
+  const fitEl = document.getElementById('tel-fit');
+  const hashEl = document.getElementById('hash-pill');
+  if (frozenEl) frozenEl.textContent = m.frozenCount.toLocaleString();
+  if (branchEl) branchEl.textContent = m.branchingIndex.toFixed(2);
+  if (symEl) symEl.textContent = m.symmetryScore.toFixed(3);
+  if (radEl) radEl.textContent = `${Math.round(m.radiusRatio * 100)}%`;
+  if (stepEl) stepEl.textContent = `${m.step} / ${m.totalSteps}`;
+  if (fitEl) {
+    fitEl.textContent = cachedOpticalRecord
+      ? `${cachedOpticalRecord.durationSec.toFixed(1)}s / ${cachedOpticalRecord.capacitySec.toFixed(1)}s`
+      : m.done ? `${activeProfile.durationSec.toFixed(1)}s audio` : 'Growing…';
+  }
   (document.getElementById('specimen-title')!).textContent = loadedOpticalRecord ? loadedOpticalRecord.filename : activeProfile.title;
   (document.getElementById('specimen-class')!).textContent = m.morphologyClass;
   const dualBadge = document.getElementById('specimen-dual')!;
   dualBadge.textContent = activeProfile.dualVoice ? 'Dual-Voice (A+B)' : 'Single Voice';
   dualBadge.className = activeProfile.dualVoice ? 'badge amber' : 'badge';
-  (document.getElementById('hash-pill')!).textContent = `HASH: ${m.crystalHash}`;
+  if (hashEl) hashEl.textContent = `HASH: ${m.crystalHash}`;
 }
 
 async function ensureOpticalRecord() {
@@ -315,6 +330,7 @@ function stopLaser() {
   } else {
     fallbackRenderer?.setLaserAngle(-1);
   }
+  viewer3d.setPlaybackState(false, -1);
   (document.getElementById('laser-state')!).textContent = 'READY';
   const playBtn = document.getElementById('btn-laser')!;
   playBtn.textContent = '▶ Play Voice From Ice';
@@ -328,7 +344,6 @@ async function playFromIcePixels() {
     stopLaser();
     return;
   }
-  if (is3DView) toggleViewMode();
   isDecoding = true;
 
   let decoded: DecodedIceRecord;
@@ -381,6 +396,7 @@ async function playFromIcePixels() {
       return;
     }
     if (fill) fill.style.width = `${(t * 100).toFixed(1)}%`;
+    viewer3d.setPlaybackState(true, t);
     const ang = t * Math.PI * 2;
     if (useGLStage) {
       glStage.setLaserAngle(ang);
@@ -783,6 +799,19 @@ function renderRail() {
     ];
     body.innerHTML = `
       <div class="rail-intro">Tune the Gravner–Griffeath (2008) vapor-diffusion PDE directly, or pick a morphology preset below.</div>
+      ${
+        latestSnapshot
+          ? `<div class="card">
+              <div class="section-label">Crystal Physics Readout</div>
+              <div class="btn-grid-3" style="text-align:center;">
+                <div><div class="param-hint" style="margin:0;">Branching</div><strong class="param-value" id="tel-branch">${latestSnapshot.metrics.branchingIndex.toFixed(2)}</strong></div>
+                <div><div class="param-hint" style="margin:0;">D₆ Symmetry</div><strong class="param-value" id="tel-sym">${latestSnapshot.metrics.symmetryScore.toFixed(3)}</strong></div>
+                <div><div class="param-hint" style="margin:0;">Step</div><strong class="param-value" id="tel-step">${latestSnapshot.metrics.step} / ${latestSnapshot.metrics.totalSteps}</strong></div>
+              </div>
+              <div class="mono-note" id="hash-pill" style="text-align:center;">HASH: ${esc(latestSnapshot.metrics.crystalHash)}</div>
+            </div>`
+          : ''
+      }
       <div class="btn-grid-3">
         <button class="btn sm" data-morph="plate">Sectored Plate</button>
         <button class="btn sm" data-morph="stellar">Stellar Star</button>
@@ -1038,7 +1067,6 @@ function toggleViewMode() {
   const seg2d = document.getElementById('seg-2d');
   const seg3d = document.getElementById('seg-3d');
   if (is3DView && viewer3d.isSupported()) {
-    stopLaser();
     canvas.hidden = true;
     hudCanvas.hidden = true;
     pngPreview.hidden = true;
