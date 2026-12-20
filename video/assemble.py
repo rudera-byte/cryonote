@@ -113,11 +113,40 @@ def make_apple_pulse_bed(total_sec: float, out_wav: Path):
         wf.writeframes(pcm16.tobytes())
 
 
+def fmt_ass(sec: float) -> str:
+    cs = int(round(sec * 100))
+    hh = cs // 360000; cs %= 360000
+    mm = cs // 6000; cs %= 6000
+    ss = cs // 100; cs %= 100
+    return f"{hh}:{mm:02d}:{ss:02d}.{cs:02d}"
+
+
+def write_ass(ass_path: Path, ass_events: list):
+    header = """[Script Info]
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Slide,Noto Sans,28,&H00F4F8FC,&H000000FF,&H00000000,&H9605080D,0,0,0,0,100,100,0,0,4,0,0,2,120,120,38,1
+Style: WebRight,Noto Sans,24,&H00F4F8FC,&H000000FF,&H00000000,&HB805080D,0,0,0,0,100,100,0,0,4,0,0,3,1495,28,24,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+    ass_path.write_text(header + "\n".join(ass_events) + "\n", encoding="utf-8")
+
+
 def main():
     meta = json.loads((VO / "durations.json").read_text())
     tails = {1: 0.5, 2: 5.6, 3: 0.5, 4: 6.8, 5: 0.5, 6: 0.6, 7: 0.5, 8: 0.6, 9: 0.6, 10: 0.6, 11: 1.2}
+    web_scenes = {2, 4, 6, 8, 10}
     clips = []
     srt_lines = []
+    ass_events = []
     srt_idx = 1
     cursor = 0.0
 
@@ -175,8 +204,13 @@ def main():
         clips.append(out_mp4)
         start_s = cursor + 0.12
         end_s = cursor + vo_dur + 0.2
-        for c_start, c_end, c_text in split_caption_cues(meta[key]["caption"], start_s, end_s, max_chars=48):
+        is_web = n in web_scenes
+        style = "WebRight" if is_web else "Slide"
+        max_ch = 34 if is_web else 48
+        for c_start, c_end, c_text in split_caption_cues(meta[key]["caption"], start_s, end_s, max_chars=max_ch):
             srt_lines.append(f"{srt_idx}\n{fmt_srt(c_start)} --> {fmt_srt(c_end)}\n{c_text}\n")
+            ass_text = c_text.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
+            ass_events.append(f"Dialogue: 0,{fmt_ass(c_start)},{fmt_ass(c_end)},{style},,0,0,0,,{ass_text}")
             srt_idx += 1
         cursor += secs - XF
         print(f"Muxed scene {key}: {secs:.2f}s")
@@ -208,7 +242,7 @@ def main():
     bed = BUILD / "apple_pulse_bed.wav"
     make_apple_pulse_bed(total + 1.0, bed)
 
-    # Write compact SRT captions BEFORE final mux so we can burn in small, crisp cinema subtitles
+    # Write compact SRT (for YouTube CC) and dual-style ASS (Slide bottom-center, WebRight bottom-right)
     captions_dir = ROOT / "captions"
     captions_dir.mkdir(exist_ok=True)
     srt_out = captions_dir / "cryonote_demo.srt"
@@ -217,12 +251,10 @@ def main():
     if legacy_srt.exists():
         legacy_srt.unlink()
 
-    srt_esc = str(srt_out).replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
-    sub_filter = (
-        f"subtitles='{srt_esc}':force_style="
-        "'FontName=Noto Sans,FontSize=9,PrimaryColour=&H00F4F8FC,"
-        "BackColour=&HB005080D,BorderStyle=4,Outline=0,Shadow=0,MarginV=8,Alignment=2'"
-    )
+    ass_out = BUILD / "cryonote_demo.ass"
+    write_ass(ass_out, ass_events)
+    ass_esc = str(ass_out).replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
+    sub_filter = f"ass='{ass_esc}'"
 
     out_final = ROOT / "cryonote_demo.mp4"
     run([
