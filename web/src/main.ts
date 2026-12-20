@@ -418,6 +418,7 @@ async function loadOpticalPNGFile(blob: Blob, filename: string, autoPlay = false
     const decoded = await decodeOpticalIcePNG(blob, false);
     clearLoadedOptical();
     loadedOpticalRecord = { ...decoded, filename };
+    if (is3DView) toggleViewMode();
     pngPreview.src = decoded.imageUrl;
     pngPreview.hidden = false;
     (document.getElementById('specimen-title')!).textContent = filename;
@@ -1171,6 +1172,7 @@ window.addEventListener('keydown', (e) => {
   if (hashMatch) {
     await loadCrystalById(hashMatch[1]);
   } else {
+    if (viewer3d.isSupported() && !is3DView) toggleViewMode();
     await hydratePresetAudio(activeProfile).catch(() => {});
     runSimulation();
     renderRail();
