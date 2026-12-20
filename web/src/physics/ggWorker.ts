@@ -65,6 +65,7 @@ self.onmessage = (ev: MessageEvent<WorkerRequest>) => {
 
   const a = new Uint8Array(total);
   const origin = new Uint8Array(total);
+  const birth = new Uint8Array(total);
   let d = new Float32Array(total).fill(params.rho);
   let dNext = new Float32Array(total).fill(params.rho);
   const b = new Float32Array(total);
@@ -73,6 +74,7 @@ self.onmessage = (ev: MessageEvent<WorkerRequest>) => {
   const seed = mid * N + mid;
   a[seed] = 1;
   origin[seed] = 1;
+  birth[seed] = 1;
   c[seed] = 1.0;
   d[seed] = 0;
   dNext[seed] = 0;
@@ -170,6 +172,21 @@ self.onmessage = (ev: MessageEvent<WorkerRequest>) => {
     const maskCopy = new Uint8Array(a);
     const heightCopy = new Float32Array(c);
     const originCopy = new Uint8Array(origin);
+    const birthCopy = new Uint8Array(birth);
+
+    // Normalize birth channel to full 1..255 range so GPU bloom fills 0 -> 1 cleanly
+    let maxBirth = 1;
+    for (let i = 0; i < total; i++) {
+      if (birthCopy[i] > maxBirth) maxBirth = birthCopy[i];
+    }
+    if (maxBirth > 1 && maxBirth < 255) {
+      const scale = 255 / maxBirth;
+      for (let i = 0; i < total; i++) {
+        if (maskCopy[i]) {
+          birthCopy[i] = Math.max(1, Math.min(255, Math.round(birthCopy[i] * scale)));
+        }
+      }
+    }
 
     (self as unknown as Worker).postMessage(
       {
@@ -178,9 +195,10 @@ self.onmessage = (ev: MessageEvent<WorkerRequest>) => {
         mask: maskCopy,
         heightfield: heightCopy,
         origin: originCopy,
+        birth: birthCopy,
         metrics,
       },
-      [maskCopy.buffer, heightCopy.buffer, originCopy.buffer]
+      [maskCopy.buffer, heightCopy.buffer, originCopy.buffer, birthCopy.buffer]
     );
   };
 
@@ -278,10 +296,12 @@ self.onmessage = (ev: MessageEvent<WorkerRequest>) => {
       }
     }
 
+    const birthByte = Math.max(1, Math.min(255, Math.ceil((step / params.steps) * 255)));
     for (let i = 0; i < attachCount; i++) {
       const idx = attachList[i];
       a[idx] = 1;
       origin[idx] = curOrigin;
+      birth[idx] = birthByte;
       c[idx] += b[idx];
       b[idx] = 0;
       frozenCount++;
@@ -313,12 +333,9 @@ self.onmessage = (ev: MessageEvent<WorkerRequest>) => {
     dNext = tmp;
 
     const curRad = Math.max(mid - minR, maxR - mid, mid - minC, maxC - mid);
-    if (curRad >= maxHalf - 2) {
+    if (curRad >= maxHalf - 2 || step === params.steps) {
       emitSnapshot(step, true);
       return;
-    }
-    if (step % 65 === 0 || step === params.steps) {
-      emitSnapshot(step, step === params.steps);
     }
   }
 };

@@ -38,6 +38,37 @@ def fmt_srt(sec: float) -> str:
     return f"{hh:02d}:{mm:02d}:{ss:02d},{ms:03d}"
 
 
+def split_caption_cues(text: str, start_s: float, end_s: float, max_chars: int = 48):
+    """Split a paragraph caption into crisp single-line cues (<= max_chars) with proportional timing."""
+    words = text.strip().split()
+    chunks = []
+    cur = []
+    cur_len = 0
+    for w in words:
+        add = len(w) if not cur else len(w) + 1
+        if cur and cur_len + add > max_chars:
+            chunks.append(" ".join(cur))
+            cur = [w]
+            cur_len = len(w)
+        else:
+            cur.append(w)
+            cur_len += add
+    if cur:
+        chunks.append(" ".join(cur))
+    if not chunks:
+        return []
+    total_chars = sum(len(c) for c in chunks)
+    span = max(0.5, end_s - start_s)
+    t = start_s
+    out = []
+    for i, chunk in enumerate(chunks):
+        dur_c = span * (len(chunk) / total_chars)
+        t_end = end_s if i == len(chunks) - 1 else t + dur_c
+        out.append((t, t_end, chunk))
+        t = t_end
+    return out
+
+
 def make_warm_ambient_bed(total_sec: float, out_wav: Path):
     """Soft, warm, low-passed (< 600 Hz) cinematic winter pad — zero piercing sine whine."""
     sr = 48000
@@ -68,6 +99,7 @@ def main():
     tails = {1: 0.7, 2: 0.6, 3: 4.6, 4: 0.6, 5: 0.6, 6: 2.8, 7: 0.6, 8: 0.6, 9: 0.8, 10: 0.6, 11: 1.4}
     clips = []
     srt_lines = []
+    srt_idx = 1
     cursor = 0.0
 
     for n in range(1, 12):
@@ -126,7 +158,9 @@ def main():
         clips.append(out_mp4)
         start_s = cursor + 0.15
         end_s = cursor + vo_dur + 0.25
-        srt_lines.append(f"{n}\n{fmt_srt(start_s)} --> {fmt_srt(end_s)}\n{meta[key]['caption']}\n")
+        for c_start, c_end, c_text in split_caption_cues(meta[key]["caption"], start_s, end_s, max_chars=48):
+            srt_lines.append(f"{srt_idx}\n{fmt_srt(c_start)} --> {fmt_srt(c_end)}\n{c_text}\n")
+            srt_idx += 1
         cursor += secs - XF
         print(f"Muxed scene {key}: {secs:.2f}s")
 
@@ -173,8 +207,15 @@ def main():
         "-movflags", "+faststart", str(out_final),
     ])
 
-    (ROOT / "cryonote_demo.srt").write_text("\n".join(srt_lines), encoding="utf-8")
-    print(f"DONE: {out_final} ({dur(out_final):.2f}s)")
+    # Write captions into a subfolder so local media players don't auto-overlay oversized subtitles
+    captions_dir = ROOT / "captions"
+    captions_dir.mkdir(exist_ok=True)
+    srt_out = captions_dir / "cryonote_demo.srt"
+    srt_out.write_text("\n".join(srt_lines), encoding="utf-8")
+    legacy_srt = ROOT / "cryonote_demo.srt"
+    if legacy_srt.exists():
+        legacy_srt.unlink()
+    print(f"DONE: {out_final} ({dur(out_final):.2f}s) | captions: {srt_out} ({srt_idx - 1} cues)")
 
 
 if __name__ == "__main__":

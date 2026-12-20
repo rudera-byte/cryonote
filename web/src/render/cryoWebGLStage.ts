@@ -20,6 +20,7 @@ uniform float uGridSize;
 uniform vec2 uRes;
 uniform float uLaserAngle;
 uniform float uDualVoice;
+uniform float uGrowthProgress;
 uniform float uTime;
 
 float hash21(vec2 p) {
@@ -84,44 +85,57 @@ void main() {
     float mC = cC.r;
 
     if (mC > 0.15) {
-      float hC = cC.g;
-      float hL = sampleHex(cUv - vec2(eps, 0.0)).g;
-      float hR = sampleHex(cUv + vec2(eps, 0.0)).g;
-      float hU = sampleHex(cUv - vec2(0.0, eps)).g;
-      float hD = sampleHex(cUv + vec2(0.0, eps)).g;
+      float birthT = cC.a;
+      float growMask = uGrowthProgress >= 0.999
+        ? 1.0
+        : smoothstep(uGrowthProgress + 0.015, uGrowthProgress - 0.025, birthT);
 
-      float mL = sampleHex(cUv - vec2(eps, 0.0)).r;
-      float mR = sampleHex(cUv + vec2(eps, 0.0)).r;
-      float mU = sampleHex(cUv - vec2(0.0, eps)).r;
-      float mD = sampleHex(cUv + vec2(0.0, eps)).r;
+      if (growMask > 0.004) {
+        float hC = cC.g;
+        float hL = sampleHex(cUv - vec2(eps, 0.0)).g;
+        float hR = sampleHex(cUv + vec2(eps, 0.0)).g;
+        float hU = sampleHex(cUv - vec2(0.0, eps)).g;
+        float hD = sampleHex(cUv + vec2(0.0, eps)).g;
 
-      vec2 grad = vec2(hR - hL, hD - hU) * 4.5;
-      float lap = (hL + hR + hU + hD) - 4.0 * hC;
-      vec3 N = normalize(vec3(-grad.x, -grad.y, 0.42));
+        float mL = sampleHex(cUv - vec2(eps, 0.0)).r;
+        float mR = sampleHex(cUv + vec2(eps, 0.0)).r;
+        float mU = sampleHex(cUv - vec2(0.0, eps)).r;
+        float mD = sampleHex(cUv + vec2(0.0, eps)).r;
 
-      vec3 L1 = normalize(vec3(0.55, -0.65, 0.75));
-      vec3 L2 = normalize(vec3(-0.7, 0.5, 0.45));
-      vec3 V = vec3(0.0, 0.0, 1.0);
+        vec2 grad = vec2(hR - hL, hD - hU) * 4.5;
+        float lap = (hL + hR + hU + hD) - 4.0 * hC;
+        vec3 N = normalize(vec3(-grad.x, -grad.y, 0.42));
 
-      float diff = max(dot(N, L1), 0.0) * 0.85 + max(dot(N, L2), 0.0) * 0.35;
-      vec3 H = normalize(L1 + V);
-      float spec = pow(max(dot(N, H), 0.0), 48.0);
+        vec3 L1 = normalize(vec3(0.55, -0.65, 0.75));
+        vec3 L2 = normalize(vec3(-0.7, 0.5, 0.45));
+        vec3 V = vec3(0.0, 0.0, 1.0);
 
-      // Total-internal-reflection dark internal facet ribs (like macro ice photo)
-      float edgeMask = 1.0 - smoothstep(0.4, 0.98, (mL + mR + mU + mD) * 0.25);
-      float internalRib = smoothstep(0.04, 0.28, abs(lap)) * 0.52;
+        float diff = max(dot(N, L1), 0.0) * 0.85 + max(dot(N, L2), 0.0) * 0.35;
+        vec3 H = normalize(L1 + V);
+        float spec = pow(max(dot(N, H), 0.0), 48.0);
 
-      float isB = uDualVoice * smoothstep(0.2, 0.8, cC.b);
-      vec3 glassBase = mix(vec3(0.66, 0.90, 0.99), vec3(0.98, 0.75, 0.44), isB);
-      vec3 glassDeep = mix(vec3(0.10, 0.22, 0.34), vec3(0.28, 0.16, 0.06), isB);
+        // Total-internal-reflection dark internal facet ribs (like macro ice photo)
+        float edgeMask = 1.0 - smoothstep(0.4, 0.98, (mL + mR + mU + mD) * 0.25);
+        float internalRib = smoothstep(0.04, 0.28, abs(lap)) * 0.52;
 
-      // Translucent glass body: dark refractive ribs + bright specular edges + frosty core
-      vec3 iceCol = mix(glassDeep, glassBase, 0.42 + diff * 0.58);
-      iceCol *= (1.0 - internalRib * 0.72);
-      iceCol += vec3(0.95, 0.99, 1.0) * (spec * 1.15 + edgeMask * 0.48);
+        float isB = uDualVoice * smoothstep(0.2, 0.8, cC.b);
+        vec3 glassBase = mix(vec3(0.66, 0.90, 0.99), vec3(0.98, 0.75, 0.44), isB);
+        vec3 glassDeep = mix(vec3(0.10, 0.22, 0.34), vec3(0.28, 0.16, 0.06), isB);
 
-      float alpha = smoothstep(0.15, 0.55, mC);
-      col = mix(col, iceCol, alpha);
+        // Translucent glass body: dark refractive ribs + bright specular edges + frosty core
+        vec3 iceCol = mix(glassDeep, glassBase, 0.42 + diff * 0.58);
+        iceCol *= (1.0 - internalRib * 0.72);
+        iceCol += vec3(0.95, 0.99, 1.0) * (spec * 1.15 + edgeMask * 0.48);
+
+        // Subtle luminous glint along the active crystallization front
+        float frontGlint = (uGrowthProgress < 0.999)
+          ? smoothstep(0.032, 0.0, abs(birthT - uGrowthProgress)) * 0.65
+          : 0.0;
+        iceCol += vec3(0.88, 0.97, 1.0) * frontGlint;
+
+        float alpha = smoothstep(0.15, 0.55, mC) * growMask;
+        col = mix(col, iceCol, alpha);
+      }
     }
   }
 
@@ -153,6 +167,7 @@ export class CryoWebGLStage {
   private radialProfile: Float32Array = new Float32Array(72);
   private dualVoice = false;
   private laserAngle = -1;
+  private growthProgress = 1.0;
   private scanPoint: { x: number; y: number } | null = null;
   private hudDirty = true;
 
@@ -210,16 +225,22 @@ export class CryoWebGLStage {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   }
 
-  public setSnapshot(snap: CrystalGridSnapshot, syllables: SyllableMarker[], dualVoice: boolean) {
+  public setSnapshot(snap: CrystalGridSnapshot, syllables: SyllableMarker[], dualVoice: boolean, initialGrowth = 1.0) {
     this.snapshot = snap;
     this.syllables = syllables;
     this.dualVoice = dualVoice;
+    this.growthProgress = Math.max(0, Math.min(1, initialGrowth));
     if (snap.metrics.done) {
       this.radialProfile = extractRadialProfile(snap, 72);
     }
     this.hudDirty = true;
     this.uploadTexture(snap);
     this.draw();
+  }
+
+  public setGrowthProgress(p: number) {
+    this.growthProgress = Math.max(0, Math.min(1, p));
+    this.drawGL(); // Locked 60 FPS GPU-only uniform update, zero HUD redraw
   }
 
   public getContourAtAngle(rad: number): number {
@@ -252,14 +273,14 @@ export class CryoWebGLStage {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, N, N, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     }
     const buf = this.texData;
-    const { mask, heightfield, origin } = snap;
+    const { mask, heightfield, origin, birth } = snap;
     const len = N * N;
     for (let i = 0; i < len; i++) {
       const p = i * 4;
       buf[p] = mask[i] ? 255 : 0;
       buf[p + 1] = Math.min(255, Math.round(heightfield[i] * 110));
       buf[p + 2] = origin[i] === 2 ? 255 : 0;
-      buf[p + 3] = 255;
+      buf[p + 3] = mask[i] ? Math.max(1, birth ? birth[i] : 255) : 0;
     }
     gl.bindTexture(gl.TEXTURE_2D, this.tex);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, N, N, gl.RGBA, gl.UNSIGNED_BYTE, buf);
@@ -292,6 +313,7 @@ export class CryoWebGLStage {
     gl.uniform2f(gl.getUniformLocation(this.program, 'uRes'), this.glCanvas.width, this.glCanvas.height);
     gl.uniform1f(gl.getUniformLocation(this.program, 'uLaserAngle'), this.laserAngle);
     gl.uniform1f(gl.getUniformLocation(this.program, 'uDualVoice'), this.dualVoice ? 1.0 : 0.0);
+    gl.uniform1f(gl.getUniformLocation(this.program, 'uGrowthProgress'), this.growthProgress);
     gl.uniform1f(gl.getUniformLocation(this.program, 'uTime'), performance.now() * 0.001);
     gl.bindVertexArray(this.vao);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);

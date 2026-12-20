@@ -1,0 +1,227 @@
+1
+00:00:00,150 --> 00:00:02,650
+Voice notes from the people you love get buried
+
+2
+00:00:02,650 --> 00:00:05,203
+in chat apps, and expire when servers shut down.
+
+3
+00:00:05,203 --> 00:00:07,702
+What if a loved one's greeting lived inside the
+
+4
+00:00:07,702 --> 00:00:10,096
+pixels of a single snowflake image — playable
+
+5
+00:00:10,096 --> 00:00:11,266
+forever, even offline?
+
+6
+00:00:11,670 --> 00:00:14,010
+CryoNote replaces fake generative art with a
+
+7
+00:00:14,010 --> 00:00:16,509
+real Gravner-Griffeath vapor-diffusion equation
+
+8
+00:00:16,509 --> 00:00:18,902
+on a hexagonal lattice. Vocal loudness drives
+
+9
+00:00:18,902 --> 00:00:21,188
+supersaturation, consonant sharpness lowers
+
+10
+00:00:21,188 --> 00:00:23,581
+attachment thresholds, and room breath breaks
+
+11
+00:00:23,581 --> 00:00:24,538
+six-fold symmetry.
+
+12
+00:00:24,840 --> 00:00:28,813
+On the live AWS app, a keepsake preset blooms at
+
+13
+00:00:28,813 --> 00:00:32,620
+60 FPS in a WebGL2 macro-glass shader. Listen.
+
+14
+00:00:36,920 --> 00:00:40,073
+Here is how it works. CryoNote does not stream
+
+15
+00:00:40,073 --> 00:00:43,089
+an MP3 behind a thumbnail. It auto-crops the
+
+16
+00:00:43,089 --> 00:00:45,831
+snowflake into a 1024x1024 lossless PNG,
+
+17
+00:00:45,831 --> 00:00:48,985
+downsamples speech to 8 kHz mu-law, and etches
+
+18
+00:00:48,985 --> 00:00:51,864
+an 80-bit header and every sample along an
+
+19
+00:00:51,864 --> 00:00:55,086
+outward square spiral using Clean Refraction: R
+
+20
+00:00:55,086 --> 00:00:56,388
+= v - Δ, B = v + Δ.
+
+21
+00:00:56,690 --> 00:00:59,343
+Press Play From Ice Pixels, and the browser
+
+22
+00:00:59,343 --> 00:01:02,242
+decodes the voice straight back out of the PNG.
+
+23
+00:01:02,242 --> 00:01:04,957
+Publish a share link, check the Network tab:
+
+24
+00:01:04,957 --> 00:01:07,609
+only crystal.png loads from S3 — zero audio
+
+25
+00:01:07,609 --> 00:01:10,570
+files anywhere. Download it, go offline, drop it
+
+26
+00:01:10,570 --> 00:01:13,038
+on the stage, and it plays back forever.
+
+27
+00:01:13,340 --> 00:01:16,115
+In Dual-Voice mode, two recordings fuse into one
+
+28
+00:01:16,115 --> 00:01:18,832
+keepsake — Voice A sculpts the cyan inner core,
+
+29
+00:01:18,832 --> 00:01:21,144
+and Voice B shapes the amber outer halo.
+
+30
+00:01:23,640 --> 00:01:26,992
+Under the hood, everything runs scale-to-zero in
+
+31
+00:01:26,992 --> 00:01:30,065
+Sydney. A throttled HTTP API triggers a Step
+
+32
+00:01:30,065 --> 00:01:33,277
+Functions Map that fans out eight winter cloud
+
+33
+00:01:33,277 --> 00:01:36,210
+soundings across statically compiled C++17
+
+34
+00:01:36,210 --> 00:01:39,003
+Lambda workers, persisting provenance to
+
+35
+00:01:39,003 --> 00:01:41,308
+DynamoDB (PITR) and S3 (AES-256).
+
+36
+00:01:41,610 --> 00:01:44,121
+Click AWS Sky Match, and all eight C++ workers
+
+37
+00:01:44,121 --> 00:01:46,195
+finish in under two seconds using live
+
+38
+00:01:46,195 --> 00:01:48,432
+Open-Meteo weather, returning the closest
+
+39
+00:01:48,432 --> 00:01:50,997
+sub-zero cloud deck, a grounded Cloud Biography
+
+40
+00:01:50,997 --> 00:01:53,508
+(honest deterministic fallback when Bedrock is
+
+41
+00:01:53,508 --> 00:01:55,582
+gated), and full execution provenance.
+
+42
+00:01:55,880 --> 00:01:58,972
+And this is the real ap-southeast-2 account
+
+43
+00:01:58,972 --> 00:02:01,919
+right now: the live CloudFormation stack,
+
+44
+00:02:01,919 --> 00:02:05,299
+completed Step Functions executions, and the S3
+
+45
+00:02:05,299 --> 00:02:08,534
+bucket holding crystal.png — with zero MP3 or
+
+46
+00:02:08,534 --> 00:02:09,900
+WAV files anywhere.
+
+47
+00:02:10,400 --> 00:02:13,091
+Toggle 3D Orbit to inspect the solid extruded
+
+48
+00:02:13,091 --> 00:02:15,542
+ornament with outward-wound normals and a
+
+49
+00:02:15,542 --> 00:02:18,233
+hanging eyelet, export a watertight STL in 23
+
+50
+00:02:18,233 --> 00:02:21,104
+ms, and verify every invariant with 13 automated
+
+51
+00:02:21,104 --> 00:02:23,316
+physics, codec, and IAM safety tests.
+
+52
+00:02:23,620 --> 00:02:26,281
+Four lessons from this weekend: auto-cropping
+
+53
+00:02:26,281 --> 00:02:28,646
+quadruples optical pixel capacity, Clean
+
+54
+00:02:28,646 --> 00:02:31,306
+Refraction hides intelligible speech in plain
+
+55
+00:02:31,306 --> 00:02:34,144
+ice, static C++17 makes serverless PDEs instant,
+
+56
+00:02:34,144 --> 00:02:36,982
+and a lossless PNG outlives any server. CryoNote
+
+57
+00:02:36,982 --> 00:02:39,584
+— a winter memory you can hold in your hand.

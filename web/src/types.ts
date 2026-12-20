@@ -57,6 +57,7 @@ export interface CrystalGridSnapshot {
   mask: Uint8Array;
   heightfield: Float32Array;
   origin: Uint8Array; // 1 = Voice A (core), 2 = Voice B (outer halo)
+  birth: Uint8Array;  // 0 = vapor, 1..255 = normalized attachment step
   metrics: CrystalMetrics;
 }
 

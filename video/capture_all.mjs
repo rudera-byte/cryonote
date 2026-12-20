@@ -77,11 +77,15 @@ try {
 
   // Live AWS Website scenes
   await recordUrl(browser, LIVE_URL, 's03.webm', dur(3, 4.8), async (page) => {
-    await page.waitForTimeout(4500); // Watch Ma's crystal bloom into Fernlike Stellar Dendrite
+    // Wait for smooth 60 FPS GPU birth-time bloom from nucleus -> Fernlike Stellar Dendrite
+    await page.waitForTimeout(4800);
+    // Briefly regrow once more so the bloom is centered cleanly if initial load finished early
+    await page.click('#btn-regrow');
+    await page.waitForTimeout(3200);
   });
 
   await recordUrl(browser, LIVE_URL, 's05.webm', dur(5, 0.9), async (page) => {
-    await page.waitForTimeout(3200);
+    await page.waitForTimeout(3400);
     await page.click('#btn-laser'); // Play From Ice Pixels -> DECODING SPIRAL
     await page.waitForTimeout(3800);
     await page.click('[data-tab="export"]');
@@ -99,13 +103,23 @@ try {
   });
 
   await recordUrl(browser, LIVE_URL, 's06.webm', dur(6, 3.0), async (page) => {
-    await page.waitForTimeout(1800);
+    await page.waitForTimeout(1600);
     await page.click('[data-preset="preset-dual-city"]');
-    await page.waitForTimeout(3800);
+    await page.waitForTimeout(3800); // Smooth GPU bloom of cyan core + amber halo
+    await page.click('#btn-view-mode'); // Rotate the Dual-Voice ornament in 3D!
+    await page.waitForTimeout(1000);
+    await page.mouse.move(680, 480);
+    await page.mouse.down();
+    for (let i = 1; i <= 16; i++) {
+      await page.mouse.move(680 + i * 14, 480 - i * 3);
+      await page.waitForTimeout(60);
+    }
+    await page.mouse.up();
+    await page.waitForTimeout(1800);
   });
 
   await recordUrl(browser, LIVE_URL, 's08.webm', dur(8, 0.9), async (page) => {
-    await page.waitForTimeout(2200);
+    await page.waitForTimeout(2400);
     await page.click('[data-tab="aws"]');
     await page.waitForTimeout(600);
     await page.click('#btn-sky-match');
@@ -113,20 +127,20 @@ try {
   });
 
   await recordUrl(browser, LIVE_URL, 's10.webm', dur(10, 0.9), async (page) => {
-    await page.waitForTimeout(3000);
+    await page.waitForTimeout(2400);
     await page.click('#btn-view-mode'); // 3D Orbit (Active)
-    await page.waitForTimeout(1200);
-    // Smooth drag-orbit
-    await page.mouse.move(680, 480);
+    await page.waitForTimeout(1000);
+    await page.click('[data-tab="export"]'); // Show STL / SVG / Optical PNG beside 3D spin
+    await page.waitForTimeout(1000);
+    // Smooth extended drag-orbit showing extruded depth & facets
+    await page.mouse.move(660, 480);
     await page.mouse.down();
-    for (let i = 1; i <= 14; i++) {
-      await page.mouse.move(680 + i * 16, 480 - i * 4);
-      await page.waitForTimeout(70);
+    for (let i = 1; i <= 22; i++) {
+      await page.mouse.move(660 + i * 12, 480 - Math.sin(i * 0.25) * 32);
+      await page.waitForTimeout(65);
     }
     await page.mouse.up();
-    await page.waitForTimeout(1400);
-    await page.click('[data-tab="export"]');
-    await page.waitForTimeout(1200);
+    await page.waitForTimeout(2200);
   });
 } finally {
   await browser.close();

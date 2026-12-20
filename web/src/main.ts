@@ -74,7 +74,15 @@ let galleryItems: GalleryItem[] = [];
 let playCtx: AudioContext | null = null;
 let playSource: AudioBufferSourceNode | null = null;
 let laserRaf = 0;
+let growthRaf = 0;
 let isDecoding = false;
+
+function cancelGrowthAnim() {
+  if (growthRaf) {
+    cancelAnimationFrame(growthRaf);
+    growthRaf = 0;
+  }
+}
 
 const app = document.getElementById('app')!;
 app.innerHTML = `
@@ -160,17 +168,45 @@ viewer3d.resize();
 const worker = new Worker(new URL('./physics/ggWorker.ts', import.meta.url), { type: 'module' });
 worker.onmessage = (ev: MessageEvent<{ type: string } & CrystalGridSnapshot>) => {
   if (ev.data.type !== 'frame') return;
-  latestSnapshot = ev.data;
-  if (useGLStage) glStage.setSnapshot(ev.data, activeProfile.syllables, activeProfile.dualVoice);
-  else fallbackRenderer?.setSnapshot(ev.data, activeProfile.syllables, activeProfile.dualVoice);
-  if (ev.data.metrics.done && viewer3d.isSupported()) {
-    viewer3d.setSnapshot(ev.data, activeProfile.dualVoice);
+  const snap = ev.data;
+  latestSnapshot = snap;
+  if (snap.metrics.done && viewer3d.isSupported()) {
+    viewer3d.setSnapshot(snap, activeProfile.dualVoice);
   }
-  updateTelemetry(ev.data);
-  if (ev.data.metrics.done && activeTab === 'export') {
+  if (snap.metrics.done && activeTab === 'export') {
     ensureOpticalRecord().then(() => {
       if (activeTab === 'export') renderRail();
     });
+  }
+
+  cancelGrowthAnim();
+  if (useGLStage) {
+    // Worker ran the full PDE off-thread with zero mid-sim stalls.
+    // Animate the birth-time channel smoothly on the GPU at locked 60 FPS.
+    glStage.setSnapshot(snap, activeProfile.syllables, activeProfile.dualVoice, 0.0);
+    updateTelemetry(snap);
+    const m = snap.metrics;
+    const t0 = performance.now();
+    const durationMs = 2400;
+    const tick = (now: number) => {
+      const linear = Math.min(1, (now - t0) / durationMs);
+      const eased = 1 - Math.pow(1 - linear, 1.25);
+      glStage.setGrowthProgress(eased);
+      (document.getElementById('tel-frozen')!).textContent = Math.round(m.frozenCount * eased).toLocaleString();
+      (document.getElementById('tel-rad')!).textContent = `${Math.round(m.radiusRatio * eased * 100)}%`;
+      (document.getElementById('tel-step')!).textContent = `${Math.round(m.step * eased)} / ${m.totalSteps}`;
+      if (linear < 1) {
+        growthRaf = requestAnimationFrame(tick);
+      } else {
+        growthRaf = 0;
+        glStage.setGrowthProgress(1.0);
+        updateTelemetry(snap);
+      }
+    };
+    growthRaf = requestAnimationFrame(tick);
+  } else {
+    fallbackRenderer?.setSnapshot(snap, activeProfile.syllables, activeProfile.dualVoice);
+    updateTelemetry(snap);
   }
 };
 
@@ -223,6 +259,7 @@ function clearLoadedOptical() {
 }
 
 function runSimulation() {
+  cancelGrowthAnim();
   clearLoadedOptical();
   cachedOpticalRecord = null;
   skyResult = null;
