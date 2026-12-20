@@ -74,7 +74,7 @@ void main() {
   vec3 irid = mix(vec3(0.45, 0.88, 1.0), vec3(0.84, 0.76, 1.0), smoothstep(0.0, 1.0, abs(N.x) * 0.8 + 0.2));
 
   // Depth tinting along crystal thickness (symmetric front & back)
-  float thickTint = clamp(abs(vLocalPos.z) / 0.18, 0.0, 1.0);
+  float thickTint = clamp(abs(vLocalPos.z) / 0.065, 0.0, 1.0);
   vec3 bodyCol = mix(vCol * 0.68, vCol * 1.12, thickTint);
 
   vec3 color =
@@ -252,12 +252,15 @@ export class Ornament3DViewer {
     const scale = 1.9 / span;
     const midR = (minR + maxR) * 0.5;
     const midC = (minC + maxC) * 0.5;
-    const baseZ = 0.065;
+    const baseZ = 0.018;
+    const halfSpan = Math.max(1, span * 0.5);
 
     const heightAt = (r: number, c: number) => {
       const rr = Math.max(0, Math.min(N - 1, r));
       const cc = Math.max(0, Math.min(N - 1, c));
-      return baseZ + Math.min(0.15, snap.heightfield[rr * N + cc] * 0.068);
+      const radNorm = Math.min(1, Math.hypot(rr - midR, cc - midC) / halfSpan);
+      const taper = 1.0 - 0.62 * Math.pow(radNorm, 1.35);
+      return (baseZ + Math.min(0.055, snap.heightfield[rr * N + cc] * 0.026)) * taper;
     };
 
     const birthAt = (idx: number) => {
@@ -298,8 +301,8 @@ export class Ornament3DViewer {
         const hR = heightAt(r, c + step);
         const hU = heightAt(r - step, c);
         const hD = heightAt(r + step, c);
-        let nx = (hL - hR) * 14.0;
-        let ny = (hD - hU) * 14.0;
+        let nx = (hL - hR) * 26.0;
+        let ny = (hD - hU) * 26.0;
         let nz = 1.0;
         const nLen = Math.hypot(nx, ny, nz) || 1.0;
         nx /= nLen;
