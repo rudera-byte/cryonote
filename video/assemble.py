@@ -112,7 +112,7 @@ def main():
 
         # Scene 3 & 6 play real keepsake WAV snippets right after narration!
         if n == 3:
-            extra = VOICES_DIR / "ma_blessing.wav"
+            extra = VOICES_DIR / "apollo8_christmas.wav"
             delay_ms = int((vo_dur + 0.4) * 1000)
             run([
                 "-i", str(src_webm), "-i", str(vo_mp3), "-i", str(extra),
@@ -128,7 +128,7 @@ def main():
                 str(out_mp4),
             ])
         elif n == 6:
-            extra = VOICES_DIR / "dual_delhi_london.wav"
+            extra = VOICES_DIR / "apollo11_eagle_duet.wav"
             delay_ms = int((vo_dur + 0.4) * 1000)
             run([
                 "-i", str(src_webm), "-i", str(vo_mp3), "-i", str(extra),

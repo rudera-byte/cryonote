@@ -97,7 +97,7 @@ app.innerHTML = `
       </div>
       <div class="header-badges">
         <span class="pill" id="backend-pill"><span class="dot"></span><span id="backend-label">Checking AWS...</span></span>
-        <span class="pill" id="hash-pill">HASH: ——</span>
+        <span class="pill" id="hash-pill">HASH: --</span>
       </div>
     </header>
 
@@ -442,7 +442,7 @@ async function loadCrystalById(id: string) {
     runSimulation();
     renderRail();
   } else {
-    showToast(`Crystal ${id} not found — showing default specimen.`, true);
+    showToast(`Crystal ${id} not found. Showing default specimen.`, true);
     await hydratePresetAudio(activeProfile).catch(() => {});
     runSimulation();
     renderRail();
@@ -627,7 +627,7 @@ function renderRail() {
         <div class="card">
           <div class="section-label">Voice Energy Envelope</div>
           <div class="envelope-bars">${barsHtml}</div>
-          <div class="card-copy">Each syllable peak shifts vapor density and branching during growth — press <strong>Play Voice From Ice</strong> on the stage to listen directly from the PNG pixels.</div>
+          <div class="card-copy">Each syllable peak shifts vapor density and branching during growth. Press <strong>Play Voice From Ice</strong> on the stage to listen directly from the PNG pixels.</div>
         </div>
       `;
     } else if (captureMode === 'record') {
@@ -661,7 +661,7 @@ function renderRail() {
               ${isRecording && recTarget === 'B' ? '■ Stop Voice B' : '2. ● Record Voice B (Halo)'}
             </button>
           </div>
-          ${voiceAData ? `<div class="badge green">Voice A saved (${voiceAData.durationSec.toFixed(1)}s) — ready for Voice B</div>` : ''}
+          ${voiceAData ? `<div class="badge green">Voice A saved (${voiceAData.durationSec.toFixed(1)}s). Ready for Voice B</div>` : ''}
         </div>
         <div class="card">
           <div class="section-label">Dual-City Preset</div>
@@ -886,8 +886,8 @@ function renderRail() {
                     <summary>Execution Provenance &amp; Request IDs</summary>
                     <div class="mono-note">
                       SFN Exec: ${esc(skyResult.execution_id)}<br/>
-                      DynamoDB ID: ${esc(skyResult.crystal_id || '—')}<br/>
-                      S3 Key: ${esc(skyResult.s3_key || '—')}<br/>
+                      DynamoDB ID: ${esc(skyResult.crystal_id || '--')}<br/>
+                      S3 Key: ${esc(skyResult.s3_key || '--')}<br/>
                       Weather: ${esc(skyResult.weather_source || 'december-climatology')}<br/>
                       Worker Req: ${esc(skyResult.candidates?.[0]?.aws_request_id?.slice(0, 18) || 'local')}…
                     </div>
@@ -921,7 +921,7 @@ function renderRail() {
         <div class="meter-track"><div class="meter-fill ${cachedOpticalRecord?.truncated ? 'warn' : ''}" style="width:${pct}%"></div></div>
         <div class="card-copy">
           ${cachedOpticalRecord ? `${cachedOpticalRecord.encodedSamples.toLocaleString()} samples etched into ${cachedOpticalRecord.icePixelCount.toLocaleString()} ice pixels (8 kHz μ-law). ` : ''}
-          <strong>Lossless PNG only</strong> — do not recompress as JPEG.
+          <strong>Lossless PNG only.</strong> Do not recompress as JPEG.
         </div>
         <button class="btn primary full" id="btn-png" ${!done ? 'disabled' : ''}>⬇ Download Playable .PNG</button>
       </div>
@@ -979,7 +979,7 @@ function renderRail() {
       try {
         const rec = await ensureOpticalRecord();
         if (!rec) {
-          showToast('Voice audio not ready yet — cannot publish crystal.png.', true);
+          showToast('Voice audio not ready yet. Cannot publish crystal.png.', true);
           return;
         }
         const svg = exportLaserSVG(latestSnapshot, 2);

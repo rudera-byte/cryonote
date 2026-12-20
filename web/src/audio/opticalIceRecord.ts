@@ -227,7 +227,7 @@ export function decodeOpticalIceData(rgba: Uint8ClampedArray, size: number): Dec
     hdr[b >> 3] |= bit << (b & 7);
   }
   if (hdr[0] !== 0x43 || hdr[1] !== 0x52 || hdr[2] !== 0x59 || hdr[3] !== 0x4f) {
-    throw new Error('Invalid Optical Ice Record PNG (missing CRYO header — was it recompressed as JPEG?).');
+    throw new Error('Invalid Optical Ice Record PNG (missing CRYO header; was it recompressed as JPEG?).');
   }
 
   const sampleRate = hdr[4] | (hdr[5] << 8);
