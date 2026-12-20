@@ -32,7 +32,9 @@ function showToast(msg: string, warn = false) {
 
 const presets = getBuiltinPresets();
 let activeProfile: VoiceProfile = presets[0];
-let activeTab: 'capture' | 'physics' | 'aws' | 'export' = 'capture';
+let activeTab: 'capture' | 'export' | 'aws' | 'physics' = 'capture';
+let captureMode: 'presets' | 'record' | 'dual' | 'decode' = 'presets';
+let archiveOpen = false;
 let dualVoiceMode = false;
 let voiceAData: { frames: VoiceProfile['frames']; syllables: VoiceProfile['syllables']; durationSec: number; pcm: Float32Array; sampleRate: number } | null = null;
 let isRecording = false;
@@ -90,7 +92,7 @@ app.innerHTML = `
     <header class="lab-header">
       <div class="brand">
         <div class="brand-mark"></div>
-        <span>CRYONOTE</span>
+        <span>CryoNote</span>
         <span class="brand-sub">Freeze a loved one's voice inside a playable snowflake .PNG</span>
       </div>
       <div class="header-badges">
@@ -105,39 +107,57 @@ app.innerHTML = `
         <img id="optical-png-preview" hidden alt="Loaded Optical Ice Record" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;"/>
         <canvas id="cryo-hud-canvas"></canvas>
         <canvas id="cryo-3d-canvas" hidden></canvas>
+
         <div class="stage-overlay-top">
-          <div class="reticle-readout" id="stage-readout">
-            SPECIMEN: <strong id="specimen-title">${esc(activeProfile.title)}</strong><br/>
-            CLASS: <strong id="specimen-class">Nucleating…</strong> · DUAL: <span class="amber" id="specimen-dual">OFF</span>
+          <div class="keepsake-hero" id="stage-readout">
+            <div class="keepsake-title" id="specimen-title">${esc(activeProfile.title)}</div>
+            <div class="keepsake-meta">
+              <span class="badge cyan" id="specimen-class">Nucleating…</span>
+              <span class="badge amber" id="specimen-dual">Single Voice</span>
+            </div>
           </div>
-          <div class="reticle-readout" id="laser-readout">
-            OPTICAL SCANNER: <strong id="laser-state">STANDBY</strong>
+
+          <button class="view-toggle" id="btn-view-mode" title="Toggle 2D Glass / 3D Orbit (Shortcut: 3)">
+            <span class="seg active" id="seg-2d">2D Glass</span>
+            <span class="seg" id="seg-3d">3D Orbit</span>
+          </button>
+        </div>
+
+        <div class="playback-dock">
+          <button class="dock-play-btn" id="btn-laser" title="Play voice etched inside the snowflake pixels (Space)">▶ Play Voice From Ice</button>
+          <div class="dock-status">
+            <span class="dock-status-label" id="laser-state">READY</span>
+            <div class="dock-progress-track"><div class="dock-progress-fill" id="playback-progress-fill"></div></div>
           </div>
+          <div class="dock-divider"></div>
+          <button class="dock-icon-btn" id="btn-regrow" title="Regrow crystal animation (R)">↻ Regrow</button>
+          <button class="dock-icon-btn" id="btn-quick-png" title="Download lossless Optical Ice Record .PNG">⬇ .PNG</button>
+        </div>
+
+        <div class="stage-drop-overlay" id="stage-drop-overlay">
+          <div class="drop-title">Drop Optical Ice Record (.PNG)</div>
+          <div class="drop-sub">Or drop any WAV / MP3 audio clip to grow a new crystal</div>
         </div>
       </div>
 
-      <div class="stage-controls">
+      <footer class="stage-footer">
         <div class="telemetry-strip">
           <div class="telemetry-item"><span>Frozen Cells</span><strong id="tel-frozen">0</strong></div>
-          <div class="telemetry-item"><span>Branching (P²/4πA)</span><strong id="tel-branch">1.00</strong></div>
+          <div class="telemetry-item"><span>Branching</span><strong id="tel-branch">1.00</strong></div>
           <div class="telemetry-item"><span>D₆ Symmetry</span><strong id="tel-sym">1.000</strong></div>
           <div class="telemetry-item"><span>Radius</span><strong id="tel-rad">0%</strong></div>
           <div class="telemetry-item"><span>Step</span><strong id="tel-step">0 / ${simParams.steps}</strong></div>
         </div>
-        <div class="laser-controls">
-          <button class="btn" id="btn-view-mode" title="Toggle 2D Cryomicrograph / 3D Ornament Orbit">2D / 3D Relief</button>
-          <button class="btn amber" id="btn-laser">▶ Play From Ice Pixels</button>
-          <button class="btn primary" id="btn-regrow">↻ Regrow</button>
-        </div>
-      </div>
+        <div class="footer-hint">Space: Play · R: Regrow · 3: 3D Orbit · Drop .PNG anytime</div>
+      </footer>
     </main>
 
     <aside class="rail-pane">
       <nav class="rail-tabs" role="tablist">
-        <button class="rail-tab active" role="tab" data-tab="capture">1. Capture</button>
-        <button class="rail-tab" role="tab" data-tab="physics">2. Physics</button>
-        <button class="rail-tab" role="tab" data-tab="aws">3. AWS Sky</button>
-        <button class="rail-tab" role="tab" data-tab="export">4. Export</button>
+        <button class="rail-tab active" role="tab" data-tab="capture">Create</button>
+        <button class="rail-tab" role="tab" data-tab="export">Save &amp; Share</button>
+        <button class="rail-tab" role="tab" data-tab="aws">AWS Sky</button>
+        <button class="rail-tab" role="tab" data-tab="physics">Physics</button>
       </nav>
       <div class="rail-body" id="rail-body"></div>
     </aside>
@@ -219,7 +239,9 @@ function updateTelemetry(snap: CrystalGridSnapshot) {
   (document.getElementById('tel-step')!).textContent = `${m.step} / ${m.totalSteps}`;
   (document.getElementById('specimen-title')!).textContent = loadedOpticalRecord ? loadedOpticalRecord.filename : activeProfile.title;
   (document.getElementById('specimen-class')!).textContent = m.morphologyClass;
-  (document.getElementById('specimen-dual')!).textContent = activeProfile.dualVoice ? 'ON (A+B)' : 'OFF';
+  const dualBadge = document.getElementById('specimen-dual')!;
+  dualBadge.textContent = activeProfile.dualVoice ? 'Dual-Voice (A+B)' : 'Single Voice';
+  dualBadge.className = activeProfile.dualVoice ? 'badge amber' : 'badge';
   (document.getElementById('hash-pill')!).textContent = `HASH: ${m.crystalHash}`;
 }
 
@@ -293,8 +315,12 @@ function stopLaser() {
   } else {
     fallbackRenderer?.setLaserAngle(-1);
   }
-  (document.getElementById('laser-state')!).textContent = 'STANDBY';
-  (document.getElementById('btn-laser')!).textContent = '▶ Play From Ice Pixels';
+  (document.getElementById('laser-state')!).textContent = 'READY';
+  const playBtn = document.getElementById('btn-laser')!;
+  playBtn.textContent = '▶ Play Voice From Ice';
+  playBtn.classList.remove('playing');
+  const fill = document.getElementById('playback-progress-fill');
+  if (fill) fill.style.width = '0%';
 }
 
 async function playFromIcePixels() {
@@ -342,8 +368,11 @@ async function playFromIcePixels() {
 
   const durMs = Math.max(1000, decoded.durationSec * 1000);
   const start = performance.now();
-  (document.getElementById('laser-state')!).textContent = 'DECODING SPIRAL';
-  (document.getElementById('btn-laser')!).textContent = '■ Stop Playback';
+  (document.getElementById('laser-state')!).textContent = 'DECODING PIXELS';
+  const playBtn = document.getElementById('btn-laser')!;
+  playBtn.textContent = '■ Stop Playback';
+  playBtn.classList.add('playing');
+  const fill = document.getElementById('playback-progress-fill');
 
   const tick = (now: number) => {
     const t = (now - start) / durMs;
@@ -351,6 +380,7 @@ async function playFromIcePixels() {
       stopLaser();
       return;
     }
+    if (fill) fill.style.width = `${(t * 100).toFixed(1)}%`;
     const ang = t * Math.PI * 2;
     if (useGLStage) {
       glStage.setLaserAngle(ang);
@@ -577,91 +607,140 @@ function renderRail() {
       })
       .join('');
 
-    body.innerHTML = `
-      <div>
-        <div class="section-label">Warm Voice Keepsakes (Polly Neural Presets)</div>
+    let modeBody = '';
+    if (captureMode === 'presets') {
+      modeBody = `
         <div class="preset-list">
           ${presets
             .map(
               (p) => `
             <button class="preset-btn ${activeProfile.id === p.id && !loadedOpticalRecord ? 'selected' : ''}" data-preset="${esc(p.id)}">
-              <div class="preset-title"><span>${esc(p.title)}</span><span>${p.dualVoice ? 'DUAL' : 'VOICE'}</span></div>
+              <div class="preset-title">
+                <span>${esc(p.title)}</span>
+                <span class="badge ${p.dualVoice ? 'amber' : 'cyan'}">${p.dualVoice ? 'Dual-Voice' : 'Voice'}</span>
+              </div>
               <div class="preset-sub">${esc(p.subtitle)}</div>
             </button>`
             )
             .join('')}
         </div>
-      </div>
-
-      <div class="card">
-        <div class="section-label">Record Loved One's Voice / Dual-Voice</div>
-        <label class="mono-note" style="display:flex;align-items:center;gap:8px;cursor:pointer;">
-          <input type="checkbox" id="chk-dual" ${dualVoiceMode ? 'checked' : ''}/>
-          Dual-Voice Duet (Voice A inner core + Voice B outer halo)
-        </label>
-        <div class="btn-row">
-          <button class="btn ${isRecording && recTarget === 'A' ? 'recording' : 'primary'}" id="btn-rec-a">
-            ${isRecording && recTarget === 'A' ? '■ Stop Voice A' : dualVoiceMode ? '● Record Voice A (Core)' : '● Record Voice (≤10s)'}
+        <div class="card">
+          <div class="section-label">Voice Energy Envelope</div>
+          <div class="envelope-bars">${barsHtml}</div>
+          <div class="card-copy">Each syllable peak shifts vapor density and branching during growth — press <strong>Play Voice From Ice</strong> on the stage to listen directly from the PNG pixels.</div>
+        </div>
+      `;
+    } else if (captureMode === 'record') {
+      modeBody = `
+        <div class="card">
+          <div class="card-title"><span>Record a Greeting</span><span class="badge cyan">Up to 10s</span></div>
+          <div class="card-copy">Speak directly into your mic to grow a one-of-a-kind snowflake sculpted by your pitch, pauses, and warmth.</div>
+          <button class="btn full ${isRecording && recTarget === 'A' ? 'recording' : 'primary'}" id="btn-rec-a">
+            ${isRecording && recTarget === 'A' ? '■ Stop Recording' : '● Record Voice (≤10s)'}
           </button>
-          ${
-            dualVoiceMode
-              ? `<button class="btn ${isRecording && recTarget === 'B' ? 'recording' : 'amber'}" id="btn-rec-b" ${!voiceAData ? 'disabled' : ''}>
-                  ${isRecording && recTarget === 'B' ? '■ Stop Voice B' : '● Record Voice B (Halo)'}
-                </button>`
-              : ''
-          }
-          <label class="btn" style="cursor:pointer;">
-            Upload WAV/MP3
+          <label class="btn full" style="cursor:pointer;">
+            Upload WAV or MP3
             <input type="file" id="inp-audio" accept="audio/*" hidden/>
           </label>
         </div>
-        ${voiceAData && dualVoiceMode ? `<div class="mono-note" style="color:var(--ok-green);">Voice A saved (${voiceAData.durationSec.toFixed(1)}s). Record Voice B next.</div>` : ''}
-      </div>
-
-      <div class="card">
-        <div class="section-label">Decode Optical Ice Record (.PNG) Offline</div>
-        <div class="mono-note">
-          Drop any <strong>cryonote-record-*.png</strong> onto the stage—or load it here—to play the etched voice straight from the pixels with zero internet.
+        <div class="card">
+          <div class="section-label">Active Acoustic Trajectory</div>
+          <div class="envelope-bars">${barsHtml}</div>
         </div>
-        <div class="btn-row">
-          <label class="btn amber" style="cursor:pointer;">
-            Load Optical Ice .PNG
+      `;
+    } else if (captureMode === 'dual') {
+      modeBody = `
+        <div class="card">
+          <div class="card-title"><span>Dual-Voice Duet</span><span class="badge amber">Core + Halo</span></div>
+          <div class="card-copy">Blend two voices into one crystal: <strong>Voice A</strong> grows the inner cyan core, and <strong>Voice B</strong> grows the outer amber halo.</div>
+          <div class="btn-row">
+            <button class="btn full ${isRecording && recTarget === 'A' ? 'recording' : 'primary'}" id="btn-rec-a">
+              ${isRecording && recTarget === 'A' ? '■ Stop Voice A' : '1. ● Record Voice A (Core)'}
+            </button>
+            <button class="btn full ${isRecording && recTarget === 'B' ? 'recording' : 'amber'}" id="btn-rec-b" ${!voiceAData ? 'disabled' : ''}>
+              ${isRecording && recTarget === 'B' ? '■ Stop Voice B' : '2. ● Record Voice B (Halo)'}
+            </button>
+          </div>
+          ${voiceAData ? `<div class="badge green">Voice A saved (${voiceAData.durationSec.toFixed(1)}s) — ready for Voice B</div>` : ''}
+        </div>
+        <div class="card">
+          <div class="section-label">Dual-City Preset</div>
+          ${presets
+            .filter((p) => p.dualVoice)
+            .map(
+              (p) => `
+            <button class="preset-btn ${activeProfile.id === p.id && !loadedOpticalRecord ? 'selected' : ''}" data-preset="${esc(p.id)}">
+              <div class="preset-title"><span>${esc(p.title)}</span><span class="badge amber">Dual-Voice</span></div>
+              <div class="preset-sub">${esc(p.subtitle)}</div>
+            </button>`
+            )
+            .join('')}
+        </div>
+      `;
+    } else {
+      modeBody = `
+        <div class="card">
+          <div class="card-title"><span>Play Any Optical Ice .PNG</span><span class="badge green">Offline</span></div>
+          <div class="card-copy">No server or database required. Open or drop any lossless <strong>cryonote-record-*.png</strong> to decode the etched voice straight from its pixels.</div>
+          <label class="drop-card">
+            <span style="font-size:20px;color:var(--ice-cyan);">⤓</span>
+            <span style="font-size:13px;font-weight:600;color:var(--text-primary);">Choose Optical Ice Record (.PNG)</span>
+            <span style="font-size:11.5px;color:var(--text-secondary);">or drag &amp; drop it anywhere on the snowflake stage</span>
             <input type="file" id="inp-png" accept="image/png" hidden/>
           </label>
+          ${
+            loadedOpticalRecord
+              ? `<div class="badge green">Decoded ${loadedOpticalRecord.durationSec.toFixed(1)}s @ ${loadedOpticalRecord.sampleRate} Hz from ${loadedOpticalRecord.icePixelCount.toLocaleString()} px</div>`
+              : ''
+          }
         </div>
-        ${
-          loadedOpticalRecord
-            ? `<div class="mono-note" style="color:var(--ok-green);">Decoded ${loadedOpticalRecord.durationSec.toFixed(1)}s @ ${loadedOpticalRecord.sampleRate} Hz from ${loadedOpticalRecord.icePixelCount.toLocaleString()} ice pixels. Press Play!</div>`
-            : ''
-        }
-      </div>
+      `;
+    }
 
-      <div class="card">
-        <div class="section-label">Acoustic Trajectory (48 Frames)</div>
-        <div class="envelope-bars">${barsHtml}</div>
+    body.innerHTML = `
+      <div class="rail-intro">Pick a voice keepsake, record your own, or drop a snowflake <strong>.PNG</strong> onto the stage to play it offline.</div>
+      <div class="segmented" role="tablist" aria-label="Creation mode">
+        <button class="seg-btn ${captureMode === 'presets' ? 'active' : ''}" data-cmode="presets">Keepsakes</button>
+        <button class="seg-btn ${captureMode === 'record' ? 'active' : ''}" data-cmode="record">Record</button>
+        <button class="seg-btn ${captureMode === 'dual' ? 'active' : ''}" data-cmode="dual">Dual-Voice</button>
+        <button class="seg-btn ${captureMode === 'decode' ? 'active' : ''}" data-cmode="decode">Decode PNG</button>
       </div>
-
+      ${modeBody}
       ${
         galleryItems.length
-          ? `<div class="card">
-              <div class="section-label">Live DynamoDB Crystal Archive (${galleryItems.length})</div>
-              <div class="preset-list">
-                ${galleryItems
-                  .slice(0, 6)
-                  .map(
-                    (g) => `
-                  <button class="preset-btn ${activeProfile.id === g.crystal_id ? 'selected' : ''}" data-gallery="${esc(g.crystal_id)}">
-                    <div class="preset-title"><span>${esc(g.title)}</span><span>${g.dual_voice ? 'DUAL' : esc(g.crystal_id.slice(-4))}</span></div>
-                    <div class="preset-sub">${esc(g.morphology_class)} · ${esc(g.crystal_hash)}</div>
-                  </button>`
-                  )
-                  .join('')}
-              </div>
+          ? `<div class="accordion">
+              <button class="accordion-toggle" id="btn-toggle-archive">
+                <span>Saved Cloud Archive</span>
+                <span class="badge">${galleryItems.length} ${archiveOpen ? '▾' : '▸'}</span>
+              </button>
+              ${
+                archiveOpen
+                  ? `<div class="accordion-body">
+                      ${galleryItems
+                        .slice(0, 6)
+                        .map(
+                          (g) => `
+                        <button class="preset-btn ${activeProfile.id === g.crystal_id ? 'selected' : ''}" data-gallery="${esc(g.crystal_id)}">
+                          <div class="preset-title"><span>${esc(g.title)}</span><span class="badge">${g.dual_voice ? 'Dual' : esc(g.crystal_id.slice(-4))}</span></div>
+                          <div class="preset-sub">${esc(g.morphology_class)}</div>
+                        </button>`
+                        )
+                        .join('')}
+                    </div>`
+                  : ''
+              }
             </div>`
           : ''
       }
     `;
 
+    body.querySelectorAll<HTMLButtonElement>('[data-cmode]').forEach((btn) => {
+      btn.onclick = () => {
+        captureMode = btn.dataset.cmode as typeof captureMode;
+        dualVoiceMode = captureMode === 'dual';
+        renderRail();
+      };
+    });
     body.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((btn) => {
       btn.onclick = async () => {
         const found = presets.find((p) => p.id === btn.dataset.preset);
@@ -679,92 +758,110 @@ function renderRail() {
         if (btn.dataset.gallery) loadCrystalById(btn.dataset.gallery);
       };
     });
-    (document.getElementById('chk-dual') as HTMLInputElement).onchange = (e) => {
-      dualVoiceMode = (e.target as HTMLInputElement).checked;
+    document.getElementById('btn-toggle-archive')?.addEventListener('click', () => {
+      archiveOpen = !archiveOpen;
       renderRail();
-    };
-    document.getElementById('btn-rec-a')!.onclick = () => toggleRecord('A');
+    });
+    document.getElementById('btn-rec-a')?.addEventListener('click', () => toggleRecord('A'));
     document.getElementById('btn-rec-b')?.addEventListener('click', () => toggleRecord('B'));
-    (document.getElementById('inp-audio') as HTMLInputElement).onchange = (e) => {
+    document.getElementById('inp-audio')?.addEventListener('change', (e) => {
       const f = (e.target as HTMLInputElement).files?.[0];
       if (f) handleAudioFile(f);
-    };
-    (document.getElementById('inp-png') as HTMLInputElement).onchange = (e) => {
+    });
+    document.getElementById('inp-png')?.addEventListener('change', (e) => {
       const f = (e.target as HTMLInputElement).files?.[0];
       if (f) loadOpticalPNGFile(f, f.name, true);
-    };
+    });
   } else if (activeTab === 'physics') {
-    const sliders: Array<{ key: keyof SimParams; label: string; min: number; max: number; step: number }> = [
-      { key: 'rho', label: 'Ambient Vapor ρ', min: 0.38, max: 0.70, step: 0.01 },
-      { key: 'beta', label: 'Attachment β', min: 1.10, max: 2.50, step: 0.05 },
-      { key: 'kappa', label: 'Direct Freeze κ', min: 0.004, max: 0.06, step: 0.002 },
-      { key: 'mu', label: 'Boundary Melt μ', min: 0.01, max: 0.14, step: 0.005 },
-      { key: 'sigma', label: 'Vapor Noise σ', min: 0, max: 0.00012, step: 0.00001 },
-      { key: 'steps', label: 'Growth Ticks', min: 1000, max: 3600, step: 200 },
+    const sliders: Array<{ key: keyof SimParams; label: string; hint: string; min: number; max: number; step: number }> = [
+      { key: 'rho', label: 'Ambient Vapor ρ', hint: 'Higher vapor drives sprawling dendritic arms vs compact plates.', min: 0.38, max: 0.70, step: 0.01 },
+      { key: 'beta', label: 'Attachment Threshold β', hint: 'Lower values lock sharp spikes faster; higher stays convex.', min: 1.10, max: 2.50, step: 0.05 },
+      { key: 'kappa', label: 'Direct Freezing κ', hint: 'Splits incoming vapor between solid ice and mobile liquid.', min: 0.004, max: 0.06, step: 0.002 },
+      { key: 'mu', label: 'Boundary Melt μ', hint: 'Strips excess rim mass to carve open, delicate fern gaps.', min: 0.01, max: 0.14, step: 0.005 },
+      { key: 'sigma', label: 'Vapor Noise σ', hint: 'At 0, all six arms are identical. Tiny noise adds handwriting.', min: 0, max: 0.00012, step: 0.00001 },
+      { key: 'steps', label: 'Growth Ticks', hint: 'Longer growth builds more ice pixels for longer audio.', min: 1000, max: 3600, step: 200 },
     ];
     body.innerHTML = `
+      <div class="rail-intro">Tune the Gravner–Griffeath (2008) vapor-diffusion PDE directly, or pick a morphology preset below.</div>
+      <div class="btn-grid-3">
+        <button class="btn sm" data-morph="plate">Sectored Plate</button>
+        <button class="btn sm" data-morph="stellar">Stellar Star</button>
+        <button class="btn sm" data-morph="fern">Fern Dendrite</button>
+      </div>
       <div class="card">
-        <div class="section-label">Gravner–Griffeath (2008) PDE Parameters</div>
+        <div class="section-label">Diffusion &amp; Attachment Parameters</div>
         ${sliders
           .map(
             (s) => `
           <div class="param-row">
-            <span>${esc(s.label)}</span>
-            <span>${esc(simParams[s.key])}</span>
+            <span class="param-label">${esc(s.label)}</span>
+            <span class="param-value">${esc(simParams[s.key])}</span>
+            <span class="param-hint">${esc(s.hint)}</span>
             <input type="range" data-param="${esc(s.key)}" min="${s.min}" max="${s.max}" step="${s.step}" value="${simParams[s.key]}"/>
           </div>`
           )
           .join('')}
-        <div class="btn-row">
-          <button class="btn primary" id="btn-apply-phys">Apply & Regrow</button>
-        </div>
+        <button class="btn primary full" id="btn-apply-phys">Apply &amp; Regrow Crystal</button>
       </div>
     `;
+    body.querySelectorAll<HTMLButtonElement>('[data-morph]').forEach((btn) => {
+      btn.onclick = () => {
+        const m = btn.dataset.morph;
+        if (m === 'plate') Object.assign(simParams, { rho: 0.44, beta: 2.1, kappa: 0.014, mu: 0.06, steps: 2200 });
+        else if (m === 'stellar') Object.assign(simParams, { rho: 0.53, beta: 1.55, kappa: 0.02, mu: 0.05, steps: 2400 });
+        else Object.assign(simParams, { rho: 0.59, beta: 1.38, kappa: 0.024, mu: 0.044, steps: 2600 });
+        renderRail();
+        runSimulation();
+      };
+    });
     body.querySelectorAll<HTMLInputElement>('[data-param]').forEach((inp) => {
       inp.oninput = () => {
         const k = inp.dataset.param as keyof SimParams;
         (simParams[k] as number) = Number(inp.value);
-        inp.previousElementSibling!.textContent = inp.value;
+        const valEl = inp.parentElement?.querySelector('.param-value');
+        if (valEl) valEl.textContent = inp.value;
       };
     });
     document.getElementById('btn-apply-phys')!.onclick = () => runSimulation();
   } else if (activeTab === 'aws') {
     body.innerHTML = `
+      <div class="rail-intro">Match your snowflake against <strong>8 real winter cloud-deck soundings</strong> using parallel C++17 AWS Lambda workers.</div>
       <div class="card">
-        <div class="section-label">Inverse Sky Matching (AWS Step Functions Map)</div>
+        <div class="section-label">Serverless Pipeline</div>
         <div class="aws-flow-strip">
-          <span class="aws-flow-node">API Gateway</span> →
-          <span class="aws-flow-node">Step Functions (8×)</span> →
-          <span class="aws-flow-node">C++ Lambda</span> →
-          <span class="aws-flow-node">DynamoDB + S3 + Bedrock</span>
+          <span class="aws-flow-node">API Gateway</span>
+          <span class="aws-flow-arrow">→</span>
+          <span class="aws-flow-node">Step Functions (8×)</span>
+          <span class="aws-flow-arrow">→</span>
+          <span class="aws-flow-node">C++ Lambda</span>
+          <span class="aws-flow-arrow">→</span>
+          <span class="aws-flow-node">DynamoDB + S3</span>
         </div>
-        <div class="mono-note">
-          Fans out 8 winter cloud-deck soundings (Open-Meteo live weather + climatology) across parallel C++17 Lambda workers, logs provenance to DynamoDB + S3, and authors a grounded Cloud Biography.
-        </div>
-        <div class="btn-row">
-          <button class="btn primary" id="btn-sky-match" ${skyBusy ? 'disabled' : ''}>
-            ${skyBusy ? 'Running 8 Lambda Workers…' : '⚡ Run AWS Sky Match'}
-          </button>
-        </div>
+        <button class="btn primary full" id="btn-sky-match" ${skyBusy ? 'disabled' : ''}>
+          ${skyBusy ? 'Running 8 Parallel Workers…' : '⚡ Match Against Live Skies'}
+        </button>
       </div>
       ${
         skyResult
-          ? `<div class="card">
-              <div class="section-label">Execution: ${esc(skyResult.status)} (${skyResult.total_elapsed_ms ? Math.round(skyResult.total_elapsed_ms) + ' ms' : '…'})</div>
-              ${
-                skyResult.matched_sounding
-                  ? `<div class="mono-note">Closest Sky: <strong style="color:var(--ice-cyan)">${esc(skyResult.matched_sounding.location)} (${esc(skyResult.matched_sounding.temp_c)}°C cloud deck)</strong> · ${esc(skyResult.matched_sounding.morphology_class)}</div>`
-                  : ''
-              }
-              ${
-                skyResult.cloud_biography
-                  ? `<div class="bio-box">${esc(skyResult.cloud_biography)}</div>
-                     <div class="mono-note">Source: ${skyResult.narrative_source === 'bedrock' ? `Amazon Bedrock (${esc(skyResult.bedrock_model)})` : 'Deterministic Physics Narrator (fallback)'}</div>`
-                  : ''
-              }
-              ${
-                skyResult.candidates?.length
-                  ? `<table class="candidate-table">
+          ? `${
+              skyResult.matched_sounding
+                ? `<div class="card hero-match">
+                    <div class="section-label">Closest Atmospheric Match</div>
+                    <div class="hero-city">
+                      <span class="hero-city-name">${esc(skyResult.matched_sounding.location)}</span>
+                      <span class="badge cyan">${esc(skyResult.matched_sounding.temp_c)}°C Deck</span>
+                    </div>
+                    <div class="mono-note">${esc(skyResult.matched_sounding.morphology_class)} · Completed in ${skyResult.total_elapsed_ms ? Math.round(skyResult.total_elapsed_ms) + ' ms' : '…'}</div>
+                    ${skyResult.cloud_biography ? `<div class="bio-box">${esc(skyResult.cloud_biography)}</div>` : ''}
+                    <div class="mono-note">Narrator: ${skyResult.narrative_source === 'bedrock' ? `Amazon Bedrock (${esc(skyResult.bedrock_model)})` : 'Deterministic Physics Narrator (fallback)'}</div>
+                  </div>`
+                : ''
+            }
+            ${
+              skyResult.candidates?.length
+                ? `<div class="card">
+                    <div class="section-label">8 Parallel Sounding Candidates</div>
+                    <table class="candidate-table">
                       <thead><tr><th>Sounding</th><th>Class</th><th>P²/4πA</th><th>ms</th></tr></thead>
                       <tbody>
                         ${skyResult.candidates
@@ -779,70 +876,81 @@ function renderRail() {
                           )
                           .join('')}
                       </tbody>
-                    </table>`
-                  : ''
-              }
-              ${
-                skyResult.execution_arn
-                  ? `<div class="card" style="padding:8px;gap:4px;margin-top:4px;">
-                      <div class="section-label" style="margin-bottom:2px;">AWS Execution Provenance</div>
-                      <div class="mono-note" style="font-size:10px;word-break:break-all;">
-                        SFN Exec: ${esc(skyResult.execution_id)}<br/>
-                        DynamoDB ID: ${esc(skyResult.crystal_id || '—')}<br/>
-                        S3 Key: ${esc(skyResult.s3_key || '—')}<br/>
-                        Weather: ${esc(skyResult.weather_source || 'december-climatology')}<br/>
-                        Worker Req: ${esc(skyResult.candidates?.[0]?.aws_request_id?.slice(0, 18) || 'local')}…
-                      </div>
-                    </div>`
-                  : ''
-              }
-              ${skyResult.error ? `<div class="mono-note" style="color:#fca5a5;">${esc(skyResult.error)}</div>` : ''}
-            </div>`
+                    </table>
+                  </div>`
+                : ''
+            }
+            ${
+              skyResult.execution_arn
+                ? `<details class="provenance">
+                    <summary>Execution Provenance &amp; Request IDs</summary>
+                    <div class="mono-note">
+                      SFN Exec: ${esc(skyResult.execution_id)}<br/>
+                      DynamoDB ID: ${esc(skyResult.crystal_id || '—')}<br/>
+                      S3 Key: ${esc(skyResult.s3_key || '—')}<br/>
+                      Weather: ${esc(skyResult.weather_source || 'december-climatology')}<br/>
+                      Worker Req: ${esc(skyResult.candidates?.[0]?.aws_request_id?.slice(0, 18) || 'local')}…
+                    </div>
+                  </details>`
+                : ''
+            }
+            ${skyResult.error ? `<div class="card"><div class="mono-note" style="color:#fca5a5;">${esc(skyResult.error)}</div></div>` : ''}`
           : ''
       }
     `;
     document.getElementById('btn-sky-match')!.onclick = () => triggerSkyMatch();
   } else if (activeTab === 'export') {
     const done = Boolean(latestSnapshot?.metrics.done);
-    const recInfo = cachedOpticalRecord
-      ? `${cachedOpticalRecord.encodedSamples.toLocaleString()} samples etched into ${cachedOpticalRecord.icePixelCount.toLocaleString()} ice pixels · 8 kHz μ-law (${cachedOpticalRecord.durationSec.toFixed(1)}s / ${cachedOpticalRecord.capacitySec.toFixed(1)}s max).`
-      : 'Computing 1024×1024 Optical Ice Record…';
-    const truncWarn = cachedOpticalRecord?.truncated
-      ? `<div class="mono-note" style="color:#fca5a5;">Warning: Audio exceeded pixel capacity (${cachedOpticalRecord.capacitySec.toFixed(1)}s). Increase Growth Ticks in Physics tab.</div>`
-      : cachedOpticalRecord
-        ? `<div class="mono-note" style="color:var(--ok-green);">100% of voice fits cleanly inside the snowflake PNG (0% truncated).</div>`
-        : '';
+    const pct = cachedOpticalRecord
+      ? Math.min(100, Math.round((cachedOpticalRecord.durationSec / Math.max(0.1, cachedOpticalRecord.capacitySec)) * 100))
+      : 0;
+    const recMeta = cachedOpticalRecord
+      ? `${cachedOpticalRecord.durationSec.toFixed(1)}s / ${cachedOpticalRecord.capacitySec.toFixed(1)}s max`
+      : 'Computing capacity…';
     body.innerHTML = `
+      <div class="rail-intro">Save your greeting as a lossless playable <strong>.PNG</strong>, publish a link to S3, or export a 3D-printable ornament.</div>
       <div class="card">
-        <div class="section-label">Optical Ice Record (.PNG) — Playable Keepsake</div>
-        <div class="mono-note">${esc(recInfo)}</div>
-        ${truncWarn}
-        <div class="mono-note" style="color:var(--amber-gold);">Lossless PNG only — do not recompress as JPEG.</div>
-        <div class="btn-row">
-          <button class="btn primary" id="btn-png" ${!done ? 'disabled' : ''}>⬇ Download Optical Ice Record (.PNG)</button>
+        <div class="card-title">
+          <span>Optical Ice Record (.PNG)</span>
+          <span class="badge ${cachedOpticalRecord?.truncated ? 'amber' : 'green'}">${cachedOpticalRecord ? (cachedOpticalRecord.truncated ? 'Trimmed' : '0% truncated') : 'Encoding…'}</span>
         </div>
+        <div class="capacity-header">
+          <span>Ice pixel voice capacity</span>
+          <strong>${esc(recMeta)}</strong>
+        </div>
+        <div class="meter-track"><div class="meter-fill ${cachedOpticalRecord?.truncated ? 'warn' : ''}" style="width:${pct}%"></div></div>
+        <div class="card-copy">
+          ${cachedOpticalRecord ? `${cachedOpticalRecord.encodedSamples.toLocaleString()} samples etched into ${cachedOpticalRecord.icePixelCount.toLocaleString()} ice pixels (8 kHz μ-law). ` : ''}
+          <strong>Lossless PNG only</strong> — do not recompress as JPEG.
+        </div>
+        <button class="btn primary full" id="btn-png" ${!done ? 'disabled' : ''}>⬇ Download Playable .PNG</button>
       </div>
+
       <div class="card">
-        <div class="section-label">3D Print & Laser-Cut Ornaments</div>
-        <div class="btn-row">
-          <button class="btn" id="btn-stl" ${!done ? 'disabled' : ''}>⬇ Watertight .STL</button>
-          <button class="btn" id="btn-svg" ${!done ? 'disabled' : ''}>⬇ Laser .SVG</button>
+        <div class="card-title">
+          <span>Publish Shareable Link</span>
+          <span class="badge cyan">0 audio files</span>
         </div>
-      </div>
-      <div class="card">
-        <div class="section-label">Share Optical Ice Record via S3</div>
-        <div class="mono-note">Uploads <strong>crystal.png</strong> to S3 (zero audio files stored). Anyone opening the link decodes the voice straight from the PNG pixels.</div>
-        <div class="btn-row">
-          <button class="btn amber" id="btn-share" ${!done ? 'disabled' : ''}>↗ Publish crystal.png Link</button>
-        </div>
+        <div class="card-copy">Uploads only <strong>crystal.png</strong> to S3. Anyone opening the link decodes the voice straight from the image pixels.</div>
+        <button class="btn amber full" id="btn-share" ${!done ? 'disabled' : ''}>↗ Publish crystal.png Link</button>
         ${
           shareUrl
-            ? `<div class="share-link-box" style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                <a href="${esc(shareUrl)}" target="_blank" rel="noopener" style="color:var(--ice-cyan);text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(shareUrl)}</a>
-                <button class="btn" id="btn-copy-share" style="padding:4px 8px;flex-shrink:0;">Copy</button>
+            ? `<div class="share-link-box">
+                <a href="${esc(shareUrl)}" target="_blank" rel="noopener">${esc(shareUrl)}</a>
+                <button class="btn sm" id="btn-copy-share" style="flex-shrink:0;">Copy</button>
               </div>`
             : ''
         }
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>Physical Keepsake Files</span></div>
+        <div class="card-copy">Turn this crystal into a 3D-printed tree ornament or a laser-cut acrylic pendant.</div>
+        <div class="btn-grid-2">
+          <button class="btn" id="btn-stl" ${!done ? 'disabled' : ''}>⬇ Watertight .STL</button>
+          <button class="btn" id="btn-svg" ${!done ? 'disabled' : ''}>⬇ Laser .SVG</button>
+        </div>
+        <button class="btn sm full" id="btn-inspect-3d">Inspect Extruded Ornament in 3D</button>
       </div>
     `;
     document.getElementById('btn-png')!.onclick = async () => {
@@ -863,6 +971,9 @@ function renderRail() {
       downloadBlob(svg, 'image/svg+xml', `cryonote-${latestSnapshot.metrics.crystalHash}.svg`);
       showToast('Downloaded laser-cut .SVG.');
     };
+    document.getElementById('btn-inspect-3d')?.addEventListener('click', () => {
+      if (!is3DView) toggleViewMode();
+    });
     document.getElementById('btn-share')!.onclick = async () => {
       if (!latestSnapshot) return;
       try {
@@ -924,6 +1035,8 @@ document.querySelectorAll<HTMLButtonElement>('.rail-tab').forEach((tab) => {
 
 function toggleViewMode() {
   is3DView = !is3DView;
+  const seg2d = document.getElementById('seg-2d');
+  const seg3d = document.getElementById('seg-3d');
   if (is3DView && viewer3d.isSupported()) {
     stopLaser();
     canvas.hidden = true;
@@ -933,7 +1046,8 @@ function toggleViewMode() {
     viewer3d.resize();
     if (latestSnapshot) viewer3d.setSnapshot(latestSnapshot, activeProfile.dualVoice);
     viewer3d.setActive(true);
-    document.getElementById('btn-view-mode')!.textContent = '3D Orbit (Active)';
+    seg2d?.classList.remove('active');
+    seg3d?.classList.add('active');
   } else {
     is3DView = false;
     viewer3d.setActive(false);
@@ -947,17 +1061,31 @@ function toggleViewMode() {
       fallbackRenderer?.setViewMode('2d');
       fallbackRenderer?.resize();
     }
-    document.getElementById('btn-view-mode')!.textContent = '2D / 3D Relief';
+    seg2d?.classList.add('active');
+    seg3d?.classList.remove('active');
   }
 }
 
 // Offline Drag-and-Drop Optical Ice Record PNG or audio file support on the stage
 const dropzone = document.getElementById('stage-dropzone')!;
+const dropOverlay = document.getElementById('stage-drop-overlay')!;
+let dragDepth = 0;
+dropzone.addEventListener('dragenter', (e) => {
+  e.preventDefault();
+  dragDepth++;
+  dropOverlay.classList.add('drag-active');
+});
 dropzone.addEventListener('dragover', (e) => {
   e.preventDefault();
 });
+dropzone.addEventListener('dragleave', () => {
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) dropOverlay.classList.remove('drag-active');
+});
 dropzone.addEventListener('drop', (e) => {
   e.preventDefault();
+  dragDepth = 0;
+  dropOverlay.classList.remove('drag-active');
   const file = e.dataTransfer?.files?.[0];
   if (!file) return;
   if (file.type === 'image/png') {
@@ -972,6 +1100,15 @@ dropzone.addEventListener('drop', (e) => {
 document.getElementById('btn-view-mode')!.onclick = () => toggleViewMode();
 document.getElementById('btn-regrow')!.onclick = () => runSimulation();
 document.getElementById('btn-laser')!.onclick = () => playFromIcePixels();
+document.getElementById('btn-quick-png')!.onclick = async () => {
+  const rec = await ensureOpticalRecord();
+  if (!rec) {
+    showToast('Wait for the snowflake to finish growing first.', true);
+    return;
+  }
+  downloadBlob(rec.pngBlob, 'image/png', `cryonote-record-${rec.hash}.png`);
+  showToast('Downloaded lossless Optical Ice Record PNG.');
+};
 
 window.addEventListener('keydown', (e) => {
   const tag = (e.target as HTMLElement | null)?.tagName;
