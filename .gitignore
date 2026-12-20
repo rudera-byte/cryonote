@@ -5,3 +5,9 @@ engine/cryo_solver
 engine/cryo_solver_lambda
 __pycache__/
 *.pyc
+video/node_modules/
+video/renders/
+video/build/
+video/vo/
+video/check_*.png
+video/package-lock.json

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 1920px; height: 1080px; overflow: hidden;
+      background: #080b0f; color: #eef4fa;
+      font-family: "IBM Plex Mono", "Noto Sans Mono", monospace;
+      padding: 64px 88px; display: flex; flex-direction: column;
+    }
+    .kicker { font-size: 18px; letter-spacing: 0.16em; color: #f5b971; text-transform: uppercase; margin-bottom: 10px; }
+    h1 { font-family: "Space Grotesk", "Noto Sans", sans-serif; font-size: 46px; margin-bottom: 28px; }
+    .term {
+      flex: 1; background: #0c1117; border: 1px solid rgba(124,232,255,0.28);
+      border-radius: 14px; overflow: hidden; display: flex; flex-direction: column;
+      box-shadow: 0 24px 80px rgba(0,0,0,0.65);
+    }
+    .term-bar {
+      background: #131a24; padding: 14px 22px; display: flex; align-items: center; gap: 10px;
+      border-bottom: 1px solid rgba(218,234,250,0.12); font-size: 16px; color: #8ea1b5;
+    }
+    .dot { width: 12px; height: 12px; border-radius: 50%; }
+    pre {
+      flex: 1; padding: 28px 34px; font-size: 20px; line-height: 1.48;
+      color: #d6e4f2; white-space: pre-wrap; overflow: hidden;
+    }
+    .prompt { color: #7ce8ff; }
+    .ok { color: #6ee7b7; }
+  </style>
+</head>
+<body>
+  <div class="kicker">Live Account Verification · ap-southeast-2</div>
+  <h1>The AWS Account, Right Now</h1>
+  <div class="term">
+    <div class="term-bar">
+      <div class="dot" style="background:#f87171"></div>
+      <div class="dot" style="background:#f5b971"></div>
+      <div class="dot" style="background:#6ee7b7"></div>
+      <span style="margin-left:10px;">aws-cli · profile: winterhacks · region: ap-southeast-2</span>
+    </div>
+    <pre id="out"></pre>
+  </div>
+  <script>
+    fetch("real-aws.txt").then(r => r.text()).then(txt => {
+      const lines = txt.split("\n");
+      const out = document.getElementById("out");
+      let i = 0;
+      const timer = setInterval(() => {
+        if (i >= lines.length) { clearInterval(timer); return; }
+        const line = lines[i++];
+        const div = document.createElement("div");
+        if (line.startsWith("$ ")) div.className = "prompt";
+        else if (line.includes("COMPLETE") || line.includes("SUCCEEDED") || line.includes("crystal.png")) div.className = "ok";
+        div.textContent = line;
+        out.appendChild(div);
+      }, 170);
+    });
+  </script>
+</body>
+</html>

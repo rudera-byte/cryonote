@@ -1,0 +1,27 @@
+$ aws cloudformation list-stacks --region ap-southeast-2 --stack-status-filter UPDATE_COMPLETE
+---------------------------------
+|          ListStacks           |
++-----------+-------------------+
+|   Stack   |      Status       |
++-----------+-------------------+
+|  cryonote |  UPDATE_COMPLETE  |
++-----------+-------------------+
+
+$ aws stepfunctions list-executions --state-machine-arn ...:CryoNoteSkyMatch --max-results 3
+-----------------------------------
+|         ListExecutions          |
++-------------------+-------------+
+|       Name        |   Status    |
++-------------------+-------------+
+|  sky-25d38c84bea9 |  SUCCEEDED  |
+|  sky-cd2baaa31c77 |  SUCCEEDED  |
+|  sky-3c2529aa8d92 |  SUCCEEDED  |
++-------------------+-------------+
+
+$ aws s3 ls s3://cryonote-cryonotebucket-ah7jjyut56d8/crystals/ --recursive | tail -n 6
+2026-12-18 19:54:03      11992 crystals/cryo-c2ab65baa9/provenance.json
+2026-12-18 22:23:05      98600 crystals/cryo-c817f17507/crystal.png
+2026-12-18 22:23:04      16814 crystals/cryo-c817f17507/ornament.svg
+2026-12-18 20:46:43      34718 crystals/cryo-c9dbe116e3/ornament.svg
+2026-12-18 20:10:15      12271 crystals/cryo-d4c3dff84e/provenance.json
+2026-12-18 20:08:07         61 crystals/cryo-ff44228868/ornament.svg
