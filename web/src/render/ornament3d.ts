@@ -135,7 +135,7 @@ export class Ornament3DViewer {
   private vertexCount = 0;
 
   private yaw = 0.35;
-  private pitch = -0.52;
+  private pitch = 0.0;
   private dragging = false;
   private lastX = 0;
   private lastY = 0;
@@ -183,9 +183,16 @@ export class Ornament3DViewer {
     gl.enable(gl.CULL_FACE);
   }
 
+  private getEffectivePitch(): number {
+    return this.autoSpin && !this.dragging
+      ? Math.sin(performance.now() * 0.00055) * 0.58
+      : this.pitch;
+  }
+
   private bindPointer() {
     this.canvas.addEventListener('pointerdown', (e) => {
       if (!this.active) return;
+      this.pitch = this.getEffectivePitch();
       this.dragging = true;
       this.autoSpin = false;
       this.lastX = e.clientX;
@@ -404,8 +411,7 @@ export class Ornament3DViewer {
     const aspect = this.canvas.width / Math.max(1, this.canvas.height);
     const proj = mat4Perspective(0.62, aspect, 0.1, 20.0);
 
-    const wobble = this.autoSpin && !this.dragging ? Math.sin(performance.now() * 0.0007) * 0.06 : 0;
-    const pitch = this.pitch + wobble;
+    const pitch = this.getEffectivePitch();
     const cy = Math.cos(this.yaw), sy = Math.sin(this.yaw);
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
 
